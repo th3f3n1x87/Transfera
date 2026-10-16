@@ -156,7 +156,22 @@ Architecture details: [ARCHITECTURE.md](ARCHITECTURE.md).
   Procedure in [RELEASING.md](RELEASING.md).
 - Dependabot: weekly updates for Cargo (egui family grouped) and GitHub Actions.
 
-## 9. Contacts / ownership
+## 9. Verification log for v0.1.0
+
+| Check | Result |
+| --- | --- |
+| Local (Windows 11): `fmt`, `clippy -D warnings`, `cargo test --workspace` | ✅ 43 tests (13 app, 19 core unit, 11 integration) |
+| CI run on `main` (Linux, macOS, Windows + SFTP container) | ✅ all jobs green |
+| SFTP conformance against real OpenSSH (`atmoz/sftp`), incl. unknown-host-key flow | ✅ |
+| Release workflow for tag `v0.1.0` | ✅ 4 archives + `SHA256SUMS` published |
+| Downloaded Windows zip: checksum verified, app launches | ✅ |
+| Manual GUI session (Windows): quick connect, saved site, upload/download, folder drag & drop, 1.4 GB upload with progress, rename/delete dialogs, IT/EN switch, light/dark theme | ✅ |
+| macOS / Linux binaries | Built and packaged in CI; **not manually launched** — please smoke-test on real machines. |
+| FTPS against a real server | **Not verified** (no automated or manual test yet). |
+
+Release page: <https://github.com/th3f3n1x87/transfera/releases/tag/v0.1.0>
+
+## 10. Contacts / ownership
 
 - Owner: `th3f3n1x87` (GitHub).
 - Initial implementation: pair-programmed with Claude (Anthropic), October 2026.
