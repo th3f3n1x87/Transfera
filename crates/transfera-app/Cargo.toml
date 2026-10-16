@@ -1,0 +1,32 @@
+[package]
+name = "transfera-app"
+description = "Transfera — a modern, cross-platform FTP/SFTP/WebDAV/S3 client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "transfera"
+path = "src/main.rs"
+
+[dependencies]
+transfera-core.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11", "accesskit"] }
+egui = "0.36"
+egui_extras = { version = "0.36", features = ["image"] }
+egui-phosphor = "0.14"
+rfd = "0.17"
+rust-i18n = "4"
+image = { version = "0.25", default-features = false, features = ["png"] }
