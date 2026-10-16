@@ -126,5 +126,5 @@ live from the sidebar. Singular forms use `<key>_one`.
 | --- | --- |
 | Pure logic | Path normalisation, URL parsing, site store round-trip, known-hosts TOFU, FTP LIST/MLSD parsing, WebDAV multistatus parsing, overwrite policy, name sanitising, formatting, UI state machines (pane filtering/sorting, transfer panel), synthetic egui click tests. |
 | Conformance suite | `tests/common/mod.rs::conformance` exercises every `RemoteFs` operation; `queue_roundtrip` uploads and downloads a tree through `TransferManager`. |
-| Embedded servers | `libunftp` (FTP) and `dav-server` (WebDAV) run in-process on every OS in CI. |
-| Containers | SFTP (`atmoz/sftp`) and S3 (`minio`) on Linux CI, enabled by `TRANSFERA_TEST_SFTP` / `TRANSFERA_TEST_S3`. |
+| Embedded servers | `libunftp` (FTP), `dav-server` (WebDAV) and `s3s-fs` (S3) run in-process on every OS in CI. |
+| Containers | SFTP (`atmoz/sftp`) on Linux CI via `TRANSFERA_TEST_SFTP`; `TRANSFERA_TEST_S3` optionally targets a real S3 service. |

@@ -79,6 +79,42 @@ pub async fn start_webdav_server(root: &Path) -> u16 {
     port
 }
 
+/// Credentials accepted by [`start_s3_server`].
+pub const S3_ACCESS_KEY: &str = "transfera";
+pub const S3_SECRET_KEY: &str = "transfera-secret";
+
+/// Starts an in-process S3-compatible server (s3s-fs) rooted at `root` with a `bucket`
+/// already created; returns its port.
+pub async fn start_s3_server(root: &Path, bucket: &str) -> u16 {
+    use hyper_util::rt::{TokioExecutor, TokioIo};
+    use hyper_util::server::conn::auto::Builder;
+    use s3s::auth::SimpleAuth;
+    use s3s::service::S3ServiceBuilder;
+
+    std::fs::create_dir_all(root.join(bucket)).unwrap();
+    let fs = s3s_fs::FileSystem::new(root).unwrap();
+    let mut builder = S3ServiceBuilder::new(fs);
+    builder.set_auth(SimpleAuth::from_single(S3_ACCESS_KEY, S3_SECRET_KEY));
+    let service = builder.build();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((socket, _)) = listener.accept().await else {
+                return;
+            };
+            let service = service.clone();
+            tokio::spawn(async move {
+                let _ = Builder::new(TokioExecutor::new())
+                    .serve_connection(TokioIo::new(socket), service)
+                    .await;
+            });
+        }
+    });
+    port
+}
+
 async fn wait_for_port(port: u16) {
     let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     for _ in 0..100 {

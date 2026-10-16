@@ -31,14 +31,17 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-SFTP and S3 tests are skipped unless you point them at real servers:
+FTP, WebDAV and S3 tests use embedded servers and always run. SFTP needs a real OpenSSH server
+and is skipped unless configured; you can also point the S3 suite at a real service:
 
 ```sh
 docker run -d -p 2222:22 atmoz/sftp test:test:::upload
-docker run -d -p 9000:9000 minio/minio server /data   # then create bucket "transfera"
 TRANSFERA_TEST_SFTP=test:test@127.0.0.1:2222/upload \
-TRANSFERA_TEST_S3=minioadmin:minioadmin@127.0.0.1:9000/transfera \
-  cargo test -p transfera-core --test backends -- sftp s3
+  cargo test -p transfera-core --test backends -- sftp
+
+# optional: real S3-compatible service (bucket must exist)
+TRANSFERA_TEST_S3=ACCESS:SECRET@s3.example.com:443/my-bucket \
+  cargo test -p transfera-core --test backends -- s3_external
 ```
 
 ## Guidelines

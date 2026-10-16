@@ -22,14 +22,14 @@ abstraction and focuses on a modern, polished UI (explicit product goal: *not* F
 | FTPS | ✅ Done | Explicit and implicit; *accept invalid certs* per site. Not covered by automated tests (no TLS test server) — manual test recommended. |
 | SFTP | ✅ Done, tested in CI (container) | Password & private key (+passphrase). TOFU host keys. |
 | WebDAV | ✅ Done, tested in CI | Basic auth only. |
-| S3 | ✅ Done, tested in CI (MinIO) | Custom endpoints, path style, prefix folders. Folder rename unsupported. |
+| S3 | ✅ Done, tested in CI (embedded s3s-fs) | Custom endpoints, path style, prefix folders. Folder rename unsupported. |
 | Transfer queue | ✅ Done, tested | Parallel workers, progress/ETA, pause, cancel, retry (3× transient), recursive folders, overwrite policies, `.transfera-part` downloads. |
 | Site manager | ✅ Done | TOML + OS keychain. Groups, colours, duplicate, delete. |
 | Quick connect | ✅ Done | URL parsing incl. IPv6, S3 bucket URLs. |
 | Drag & drop | ✅ Done | Pane↔pane and OS→remote pane. Remote→OS (drag out) not possible in egui. |
 | UI / design system | ✅ Done | Light/dark/system theme, Inter + Phosphor, toasts, modals, empty states. |
 | i18n | ✅ EN + IT | `rust-i18n`, runtime switch, OS detection. |
-| CI | ✅ | fmt, clippy `-D warnings`, tests on 3 OSes, SFTP/S3 container job. |
+| CI | ✅ | fmt, clippy `-D warnings`, release-profile check, tests on 3 OSes, SFTP container job. |
 | Release pipeline | ✅ | Tag `v*` → 4 targets, SHA256SUMS, notes from CHANGELOG. |
 | Code signing / notarisation | ❌ Not done | See backlog. |
 | Installers (MSI/DMG/AppImage/deb) | ❌ Not done | Archives only. |
@@ -151,7 +151,7 @@ Architecture details: [ARCHITECTURE.md](ARCHITECTURE.md).
 ## 8. Release & CI facts
 
 - CI: `.github/workflows/ci.yml` — jobs `fmt`, `clippy`, `test` (ubuntu/windows/macos),
-  `integration` (Docker: `atmoz/sftp`, `minio/minio`).
+  `integration` (Docker: `atmoz/sftp`). MinIO images are no longer published on Docker Hub, which is why S3 uses the embedded `s3s-fs` server.
 - Release: push tag `vX.Y.Z` matching `Cargo.toml` → `.github/workflows/release.yml`.
   Procedure in [RELEASING.md](RELEASING.md).
 - Dependabot: weekly updates for Cargo (egui family grouped) and GitHub Actions.

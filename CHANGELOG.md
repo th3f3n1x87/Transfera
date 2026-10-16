@@ -28,7 +28,7 @@ First public release of Transfera 🎉
   the OS, toasts and an activity log.
 - **Localisation**: English and Italian, auto-detected and switchable at runtime.
 - **Tooling**: CI on Windows, macOS and Linux (fmt, clippy, unit tests, embedded FTP/WebDAV
-  integration tests, SFTP/S3 tests against containers) and a tag-driven release workflow that
+  and S3 integration tests, SFTP tests against an OpenSSH container) and a tag-driven release workflow that
   publishes binaries for Windows, Linux and macOS (Intel + Apple Silicon) with SHA-256 checksums.
 - `test_servers` example that serves a demo folder over FTP and WebDAV for local testing.
 

@@ -150,19 +150,56 @@ async fn sftp_conformance() {
     common::queue_roundtrip(site, &root, &conn).await;
 }
 
-#[tokio::test]
-async fn s3_conformance() {
-    let Some((access, secret, host, port, bucket)) = parse_env("TRANSFERA_TEST_S3") else {
-        eprintln!("TRANSFERA_TEST_S3 not set; skipping");
-        return;
-    };
+fn s3_site(access: &str, secret: &str, host: &str, port: u16, bucket: &str) -> Site {
     let mut site = Site::new(Protocol::S3, host);
     site.port = port;
     site.use_tls = false;
     site.path_style = true;
-    site.username = access;
-    site.password = Some(secret);
-    site.bucket = bucket;
+    site.username = access.into();
+    site.password = Some(secret.into());
+    site.bucket = bucket.into();
+    site
+}
+
+#[tokio::test]
+async fn s3_conformance() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = common::start_s3_server(dir.path(), "transfera").await;
+    let site = s3_site(
+        common::S3_ACCESS_KEY,
+        common::S3_SECRET_KEY,
+        "127.0.0.1",
+        port,
+        "transfera",
+    );
+    let conn = backends::connect(&site).await.expect("s3 connect");
+    common::conformance(conn.as_ref(), "/").await;
+    common::queue_roundtrip(site, "/", &conn).await;
+}
+
+#[tokio::test]
+async fn s3_rejects_bad_credentials() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = common::start_s3_server(dir.path(), "transfera").await;
+    let site = s3_site(
+        common::S3_ACCESS_KEY,
+        "wrong",
+        "127.0.0.1",
+        port,
+        "transfera",
+    );
+    assert!(backends::connect(&site).await.is_err());
+}
+
+/// Same suite against a real S3-compatible service (AWS, MinIO, …) when configured.
+#[tokio::test]
+async fn s3_external_conformance() {
+    let Some((access, secret, host, port, bucket)) = parse_env("TRANSFERA_TEST_S3") else {
+        eprintln!("TRANSFERA_TEST_S3 not set; skipping");
+        return;
+    };
+    let mut site = s3_site(&access, &secret, &host, port, &bucket);
+    site.use_tls = port == 443;
     let conn = backends::connect(&site).await.expect("s3 connect");
     common::conformance(conn.as_ref(), "/").await;
     common::queue_roundtrip(site, "/", &conn).await;

@@ -65,34 +65,27 @@ jobs:
       - name: Unit + embedded-server integration tests
         run: cargo test --workspace --locked
 
+  # FTP, WebDAV and S3 run against embedded servers in the `test` job on every OS.
+  # SFTP needs a real OpenSSH server, provided here by a container.
   integration:
-    name: Integration (SFTP + S3 containers)
+    name: Integration (SFTP container)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Start SFTP and MinIO containers
-        run: |
-          docker run -d --name sftp -p 2222:22 atmoz/sftp test:test:::upload
-          docker run -d --name minio -p 9000:9000 \
-            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
-            minio/minio server /data
+      - name: Start OpenSSH SFTP container
+        run: docker run -d --name sftp -p 2222:22 atmoz/sftp test:test:::upload
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build tests
         run: cargo test -p transfera-core --test backends --locked --no-run
-      - name: Wait for services and create bucket
-        env:
-          AWS_ACCESS_KEY_ID: minioadmin
-          AWS_SECRET_ACCESS_KEY: minioadmin
-          AWS_DEFAULT_REGION: us-east-1
+      - name: Wait for SFTP
         run: |
           for i in $(seq 1 30); do
-            nc -z 127.0.0.1 2222 && curl -sf http://127.0.0.1:9000/minio/health/live && break
+            nc -z 127.0.0.1 2222 && break
             sleep 2
           done
-          aws --endpoint-url http://127.0.0.1:9000 s3 mb s3://transfera
-      - name: SFTP and S3 conformance
+          sleep 2
+      - name: SFTP conformance
         env:
           TRANSFERA_TEST_SFTP: test:test@127.0.0.1:2222/upload
-          TRANSFERA_TEST_S3: minioadmin:minioadmin@127.0.0.1:9000/transfera
-        run: cargo test -p transfera-core --test backends --locked -- sftp s3 --nocapture
+        run: cargo test -p transfera-core --test backends --locked -- sftp --nocapture
