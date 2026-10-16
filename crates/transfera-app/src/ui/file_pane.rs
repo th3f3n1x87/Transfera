@@ -1034,13 +1034,31 @@ pub fn file_icon(entry: &Entry, p: &Palette) -> (&'static str, Color32) {
         "mp4" | "mkv" | "mov" | "avi" | "webm" => {
             (icons::FILE_VIDEO, Color32::from_rgb(0x9B, 0x6B, 0xFF))
         }
-        "rs" | "js" | "ts" | "py" | "go" | "c" | "h" | "cpp" | "java" | "kt" | "php" | "rb"
-        | "sh" | "ps1" | "html" | "css" | "json" | "toml" | "yaml" | "yml" | "xml" | "sql" => {
+        "xls" | "xlsx" | "ods" | "numbers" => {
+            (icons::FILE_XLS, Color32::from_rgb(0x21, 0xA3, 0x66))
+        }
+        "csv" | "tsv" => (icons::FILE_CSV, Color32::from_rgb(0x21, 0xA3, 0x66)),
+        "doc" | "docx" | "odt" | "rtf" | "pages" => {
+            (icons::FILE_DOC, Color32::from_rgb(0x3B, 0x82, 0xF6))
+        }
+        "ppt" | "pptx" | "odp" | "key" => (icons::FILE_PPT, Color32::from_rgb(0xF5, 0x7F, 0x4A)),
+        "iso" | "img" | "dmg" | "vhd" | "vhdx" | "vmdk" | "qcow2" => {
+            (icons::DISC, Color32::from_rgb(0x8A, 0x94, 0xA8))
+        }
+        "html" | "htm" => (icons::FILE_HTML, Color32::from_rgb(0xF5, 0x7F, 0x4A)),
+        "css" | "scss" => (icons::FILE_CSS, Color32::from_rgb(0x3B, 0x82, 0xF6)),
+        "js" | "mjs" | "jsx" => (icons::FILE_JS, Color32::from_rgb(0xF5, 0xC2, 0x4C)),
+        "ts" | "tsx" => (icons::FILE_TS, Color32::from_rgb(0x3B, 0x82, 0xF6)),
+        "py" => (icons::FILE_PY, Color32::from_rgb(0x3B, 0x82, 0xF6)),
+        "rs" => (icons::FILE_RS, Color32::from_rgb(0xF5, 0x7F, 0x4A)),
+        "sql" | "db" | "sqlite" => (icons::FILE_SQL, Color32::from_rgb(0x2F, 0xB8, 0xD0)),
+        "go" | "c" | "h" | "cpp" | "java" | "kt" | "php" | "rb" | "sh" | "ps1" | "bat" | "json"
+        | "toml" | "yaml" | "yml" | "xml" | "lua" | "swift" | "cs" => {
             (icons::FILE_CODE, Color32::from_rgb(0x2F, 0xB8, 0xD0))
         }
-        "txt" | "md" | "log" | "csv" | "ini" | "conf" | "doc" | "docx" | "odt" | "rtf" => {
-            (icons::FILE_TEXT, p.accent)
-        }
+        "md" | "markdown" => (icons::FILE_MD, p.accent),
+        "lock" | "pem" | "crt" | "p12" | "pfx" => (icons::FILE_LOCK, p.warning),
+        "txt" | "log" | "ini" | "conf" | "cfg" | "env" => (icons::FILE_TXT, p.accent),
         _ => (icons::FILE, p.text_muted),
     }
 }

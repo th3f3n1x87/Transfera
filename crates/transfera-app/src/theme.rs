@@ -246,6 +246,11 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     style.visuals = v;
     style.animation_time = 0.12;
     style.interaction.selectable_labels = false;
+    if std::env::var_os("TRANSFERA_DEBUG_UI").is_some() {
+        // Outline every interactive widget (handy when chasing layout or hit-test issues).
+        style.debug.show_interactive_widgets = true;
+        style.debug.debug_on_hover = true;
+    }
     ctx.set_style_of(theme, style);
 }
 
@@ -544,6 +549,56 @@ pub fn logo(ui: &mut Ui, p: &Palette, size: f32) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Clicks the centre of whatever `widget` draws and reports whether it saw the click.
+    fn simulate_click(widget: impl Fn(&mut Ui) -> Response) -> bool {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        let mut rect = egui::Rect::NOTHING;
+        let mut clicked = false;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 300.0));
+        let frame = |events: Vec<egui::Event>, rect: &mut egui::Rect, clicked: &mut bool| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let r = widget(ui);
+                    *rect = r.rect;
+                    *clicked |= r.clicked();
+                });
+            });
+            out.textures_delta.clear();
+        };
+        frame(vec![], &mut rect, &mut clicked);
+        let pos = rect.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        // Pointer arrives and presses in the same frame (fast clicks, touch screens).
+        frame(
+            vec![egui::Event::PointerMoved(pos), button(true)],
+            &mut rect,
+            &mut clicked,
+        );
+        frame(vec![button(false)], &mut rect, &mut clicked);
+        frame(vec![], &mut rect, &mut clicked);
+        clicked
+    }
+
+    #[test]
+    fn custom_buttons_are_clickable() {
+        let p = Palette::dark();
+        assert!(simulate_click(|ui| icon_button(ui, &p, "x", "tip", true)));
+        assert!(simulate_click(|ui| icon_button(ui, &p, "x", "", true)));
+        assert!(simulate_click(|ui| primary_button(ui, &p, "Go", true)));
+        assert!(!simulate_click(|ui| icon_button(ui, &p, "x", "tip", false)));
+    }
 
     #[test]
     fn initials_are_sensible() {
