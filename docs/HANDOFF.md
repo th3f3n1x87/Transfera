@@ -49,8 +49,8 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-Useful env vars: `TRANSFERA_CONFIG_DIR` (isolated config), `TRANSFERA_DEBUG_UI=1` (outline
-interactive widgets), `RUST_LOG=debug`, `TRANSFERA_TEST_SFTP` / `TRANSFERA_TEST_S3` (enable
+Useful env vars: `TRANSFERA_CONFIG_DIR` (isolated config), `TRANSFERA_DEBUG_UI=1` (debug builds
+only: outline interactive widgets), `RUST_LOG=debug`, `TRANSFERA_TEST_SFTP` / `TRANSFERA_TEST_S3` (enable
 container tests, format in `CONTRIBUTING.md`).
 
 ### Windows development machine notes

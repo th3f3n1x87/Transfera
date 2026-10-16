@@ -18,7 +18,7 @@ Useful environment variables:
 | Variable | Effect |
 | --- | --- |
 | `TRANSFERA_CONFIG_DIR` | Use another folder for `sites.toml` / `known_hosts` (keeps your real config clean). |
-| `TRANSFERA_DEBUG_UI=1` | Outline every interactive widget and show hover debug info. |
+| `TRANSFERA_DEBUG_UI=1` | Debug builds only: outline every interactive widget and show hover debug info. |
 | `RUST_LOG=debug` | Verbose logging (`tracing`), e.g. `RUST_LOG=transfera_core=debug,suppaftp=debug`. |
 
 ## Before opening a pull request

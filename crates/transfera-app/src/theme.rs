@@ -246,6 +246,8 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     style.visuals = v;
     style.animation_time = 0.12;
     style.interaction.selectable_labels = false;
+    // egui only has the debug style options in debug builds.
+    #[cfg(debug_assertions)]
     if std::env::var_os("TRANSFERA_DEBUG_UI").is_some() {
         // Outline every interactive widget (handy when chasing layout or hit-test issues).
         style.debug.show_interactive_widgets = true;
