@@ -25,8 +25,11 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11", "accesskit"] }
 egui = "0.36"
-egui_extras = { version = "0.36", features = ["image"] }
+egui_extras = "0.36"
 egui-phosphor = "0.14"
 rfd = "0.17"
 rust-i18n = "4"
-image = { version = "0.25", default-features = false, features = ["png"] }
+futures.workspace = true
+
+[dev-dependencies]
+serde_json = "1"
