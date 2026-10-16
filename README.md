@@ -1,0 +1,131 @@
+<div align="center">
+
+# Transfera
+
+**A fast, modern and good-looking file transfer client — written in Rust.**
+
+FTP · FTPS · SFTP · WebDAV · S3-compatible storage
+
+[![CI](https://github.com/th3f3n1x87/transfera/actions/workflows/ci.yml/badge.svg)](https://github.com/th3f3n1x87/transfera/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/th3f3n1x87/transfera?sort=semver)](https://github.com/th3f3n1x87/transfera/releases)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-6E8BFF)
+![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-9B6BFF)
+
+![Transfera — dark theme](docs/screenshots/dark.png)
+
+</div>
+
+## Why Transfera?
+
+Classic transfer clients work, but they look and feel like 2005. Transfera keeps the proven
+two-pane workflow and wraps it in a clean, calm interface that gets out of your way:
+
+- 🎨 **Designed, not just themed** — custom design system with Inter typography, Phosphor icons,
+  rounded cards, generous spacing and carefully tuned **light and dark** palettes that follow your OS.
+- 🔌 **Five protocols, one workflow** — FTP, FTPS (explicit & implicit), SFTP, WebDAV (Nextcloud,
+  ownCloud, NAS…) and any S3-compatible store (AWS, MinIO, Backblaze B2, Wasabi, Cloudflare R2).
+- ⚡ **Parallel transfer queue** — concurrent jobs, live progress, speed and ETA, pause/resume,
+  cancel, automatic retries and recursive folder transfers.
+- 🖱️ **Drag & drop everywhere** — between panes, or straight from Explorer/Finder/your file manager.
+- 🔐 **Secure by default** — passwords live in the OS keychain (never in config files), SSH host
+  keys are verified trust-on-first-use, TLS everywhere through `rustls`.
+- 🌍 **Italian & English UI** — detected automatically, switchable at runtime.
+- 🦀 **Pure Rust, single binary** — no OpenSSL, no runtime, starts instantly.
+
+<div align="center">
+
+![Transfera — light theme](docs/screenshots/light.png)
+
+</div>
+
+## Install
+
+Download the archive for your platform from the
+[latest release](https://github.com/th3f3n1x87/transfera/releases/latest):
+
+| Platform | Archive | Notes |
+| --- | --- | --- |
+| Windows 10/11 (x64) | `transfera-vX.Y.Z-x86_64-pc-windows-msvc.zip` | Unzip and run `transfera.exe`. SmartScreen may warn because the binary is not code-signed yet. |
+| macOS (Apple Silicon) | `transfera-vX.Y.Z-aarch64-apple-darwin.tar.gz` | Contains `Transfera.app`. First launch: right-click → *Open* (not notarised yet). |
+| macOS (Intel) | `transfera-vX.Y.Z-x86_64-apple-darwin.tar.gz` | Same as above. |
+| Linux (x64, glibc ≥ 2.35) | `transfera-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` | Run `./transfera`. A `.desktop` file is included. |
+
+Verify downloads with the `SHA256SUMS` file attached to each release.
+
+## Build from source
+
+Requirements: **Rust 1.95+** (`rustup` recommended). On Linux you also need the usual GUI
+development packages:
+
+```sh
+# Debian/Ubuntu
+sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+  libxkbcommon-dev libwayland-dev libgtk-3-dev libdbus-1-dev pkg-config
+```
+
+On Windows install the *Visual Studio C++ Build Tools* (MSVC linker).
+
+```sh
+git clone https://github.com/th3f3n1x87/transfera.git
+cd transfera
+cargo run --release -p transfera-app
+```
+
+### Try it without a server
+
+The repository ships a tiny local FTP + WebDAV server with demo files:
+
+```sh
+cargo run -p transfera-core --example test_servers
+# then in Transfera: ftp://127.0.0.1:2121  or  http://127.0.0.1:4918
+```
+
+## Quick tour
+
+| Action | How |
+| --- | --- |
+| Connect quickly | Type `sftp://user@host:22/path` (or pick a protocol and fill the fields) in the top bar and press **Enter**. |
+| Save a site | **New site** in the sidebar, or the 💾 button next to the connection chip after a quick connect. |
+| Transfer | Double-click a file, drag it to the other pane, use the **Upload/Download** button or the context menu. |
+| Navigate | Double-click folders, click breadcrumbs, or click the pencil to type a path. |
+| Filter | Type in the *Filter* box of each pane. |
+
+Keyboard shortcuts (in the focused pane): **F5**/**Ctrl+R** refresh · **Enter** open/transfer ·
+**Backspace** parent folder · **F2** rename · **Delete** delete · **Ctrl+A** select all ·
+**Shift/Ctrl+click** multi-select.
+
+See the full [User Guide](docs/USER_GUIDE.md).
+
+## Where is my data?
+
+| What | Where |
+| --- | --- |
+| Saved sites | `sites.toml` in the config dir: `%APPDATA%\transfera` (Windows), `~/Library/Application Support/transfera` (macOS), `~/.config/transfera` (Linux) |
+| Trusted SSH host keys | `known_hosts` in the same folder |
+| Passwords / secret keys | OS keychain (Windows Credential Manager, macOS Keychain, Secret Service) — service name `transfera` |
+| UI preferences | eframe storage (`app.ron`) in the platform data dir |
+
+Set `TRANSFERA_CONFIG_DIR` to use a different (e.g. portable) configuration folder.
+
+## Project layout
+
+```
+crates/transfera-core   protocol engine: RemoteFs trait, backends, transfer queue, sites, secrets
+crates/transfera-app    egui desktop application (the `transfera` binary)
+docs/                   architecture, user guide, release process, handoff notes
+packaging/              macOS Info.plist and Linux .desktop file used by the release workflow
+```
+
+Read [ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and
+[HANDOFF.md](docs/HANDOFF.md) for the current state, known limitations and roadmap.
+
+## Contributing
+
+Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+Security issues: please follow [SECURITY.md](SECURITY.md).
+
+## License
+
+Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option.
+The bundled [Inter](https://rsms.me/inter/) font is licensed under the
+[SIL Open Font License 1.1](assets/fonts/Inter-LICENSE.txt); Phosphor icons are MIT-licensed.
