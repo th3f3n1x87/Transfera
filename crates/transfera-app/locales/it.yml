@@ -1,0 +1,184 @@
+action:
+  back: Indietro
+  cancel: Annulla
+  close: Chiudi
+  connect: Connetti
+  copy_path: Copia percorso
+  create: Crea
+  delete: Elimina
+  delete_n: "Elimina (%{n})"
+  disconnect: Disconnetti
+  download: Scarica
+  download_n: "Scarica (%{n})"
+  duplicate: Duplica
+  edit: Modifica
+  forward: Avanti
+  new_folder: Nuova cartella
+  new_site: Nuovo sito
+  open: Apri
+  refresh: Aggiorna
+  rename: Rinomina
+  retry: Riprova
+  save: Salva
+  up: Cartella superiore
+  upload: Carica
+  upload_n: "Carica (%{n})"
+
+col:
+  name: Nome
+  size: Dimensione
+  modified: Modificato
+  permissions: Permessi
+
+connect:
+  access_key: Access key
+  bad_port: La porta deve essere un numero tra 1 e 65535
+  bucket_hint: nome del bucket
+  encrypted: Connessione cifrata
+  host_hint: host oppure sftp://utente@host
+  password: Password
+  save_site: Salva come sito
+  secret_key: Secret key
+  user: Utente
+
+dialog:
+  delete_body: Gli elementi selezionati verranno eliminati definitivamente. L'operazione non è reversibile.
+  delete_recursive: Le cartelle vengono eliminate insieme a tutto il loro contenuto.
+  delete_site: Eliminare il sito?
+  delete_site_body: Il sito salvato e la sua password verranno rimossi da questo computer.
+  delete_title: Eliminare definitivamente?
+  folder_name: Nome della cartella
+  n_items: "%{n} elementi"
+  new_folder: Nuova cartella
+  rename: Rinomina
+
+hostkey:
+  title: Verifica l'identità del server
+  body: È la prima volta che ti connetti a questo server. Prima di fidarti, verifica che l'impronta qui sotto corrisponda a quella comunicata dall'amministratore del server.
+  fingerprint: Impronta SHA-256
+  trust: Fidati e connetti
+  mismatch_title: La chiave del server è cambiata!
+  mismatch_body: Il server ha presentato una chiave diversa da quella approvata in precedenza. Qualcuno potrebbe intercettare la connessione. Se il server è stato reinstallato, rimuovi la sua voce dal file known_hosts di Transfera e riconnettiti.
+  expected: Chiave approvata
+  actual: Chiave presentata
+
+log:
+  welcome: Benvenuto in Transfera. Scegli un sito o usa la connessione rapida per iniziare.
+  connecting: "Connessione a %{site}…"
+  connected: "Connesso a %{site}"
+  connect_failed: "Connessione a %{site} non riuscita: %{error}"
+  disconnected: "Disconnesso da %{site}"
+  uploaded: "Caricato %{name} (%{size})"
+  downloaded: "Scaricato %{name} (%{size})"
+  skipped: "Saltato %{name}: %{reason}"
+  failed: "%{name} non riuscito: %{error}"
+  folder_created: "Creata la cartella %{path}"
+  renamed: "Rinominato %{from} → %{to}"
+  deleted: "Eliminati %{n} elementi"
+  deleted_one: "Eliminato 1 elemento"
+  hostkey_trusted: "Chiave approvata per %{host}"
+  hostkey_mismatch: "Chiave non corrispondente per %{host}: connessione rifiutata"
+
+pane:
+  local: Questo computer
+  remote: Remoto
+  no_path: Non connesso
+  not_connected: Non connesso
+  not_connected_hint: Scegli un sito salvato a sinistra, usa la connessione rapida in alto oppure crea un nuovo sito.
+  error: Qualcosa è andato storto
+  empty: Questa cartella è vuota
+  empty_hint: Trascina qui i file per caricarli.
+  no_match: Nessun risultato
+  no_match_hint: Prova con un filtro diverso.
+  filter: Filtra
+  items: "%{n} elementi"
+  items_one: "1 elemento"
+  selected: "%{n} selezionati · %{size}"
+  selected_one: "1 selezionato · %{size}"
+  drop_here: Rilascia per trasferire qui
+  drop_upload: Rilascia per caricare
+  dragging: "%{n} elementi"
+  dragging_one: "1 elemento"
+  edit_path: Digita un percorso
+
+policy:
+  overwrite: Sovrascrivi sempre
+  newer: Sovrascrivi se l'origine è più recente
+  size: Sovrascrivi se la dimensione è diversa
+  skip: Salta i file esistenti
+
+settings:
+  title: Impostazioni
+  concurrency: Trasferimenti paralleli
+  restart: si applica al riavvio
+  overwrite: Se il file esiste
+  hidden: Mostra file nascosti
+
+sidebar:
+  sites: Siti
+  search: Cerca siti
+  no_sites: Nessun sito salvato.
+  no_match: Nessun sito corrisponde alla ricerca.
+  copy_suffix: (copia)
+  theme_system: "Tema: come il sistema"
+  theme_light: "Tema: chiaro"
+  theme_dark: "Tema: scuro"
+
+site:
+  new_title: Nuovo sito
+  edit_title: Modifica sito
+  subtitle: I dati di connessione restano su questo computer; le password nel portachiavi di sistema.
+  protocol: Protocollo
+  name: Nome
+  name_hint: Il mio server
+  host: Host
+  endpoint: Endpoint
+  endpoint_hint: vuoto per AWS, oppure s3.esempio.it
+  bucket: Bucket
+  region: Regione
+  passphrase: Passphrase della chiave
+  save_password: Ricorda la password nel portachiavi di sistema
+  key: Chiave privata
+  key_hint: vuoto = autenticazione con password
+  browse: Sfoglia…
+  initial_path: Cartella iniziale
+  group: Gruppo
+  group_hint: facoltativo, es. Produzione
+  color: Colore
+  advanced: Opzioni avanzate
+  passive: Modalità passiva (consigliata)
+  implicit_tls: TLS implicito (porta 990)
+  accept_invalid: Accetta certificati autofirmati o non validi
+  use_tls: Usa HTTPS
+  path_style: URL path-style (MinIO, self-hosted)
+  no_advanced: Nessuna opzione avanzata per questo protocollo.
+  save_connect: Salva e connetti
+
+toast:
+  connected: "Connesso a %{site}"
+  copied: Percorso copiato negli appunti
+  queued: "%{n} elementi aggiunti alla coda"
+  queued_one: "1 elemento aggiunto alla coda"
+  retry_needs_site: "Connettiti a %{site} per riprovare il trasferimento"
+  settings_saved: Impostazioni salvate
+  site_saved: "Sito “%{site}” salvato"
+
+transfers:
+  queue: Coda
+  done: Completati
+  failed: Falliti
+  log: Attività
+  clear: Pulisci completati
+  cancel_all: Annulla tutto
+  pause: Metti in pausa la coda
+  resume: Riprendi la coda
+  paused: In pausa
+  waiting: In attesa…
+  scanning: Analisi della cartella…
+  eta: "%{eta} rimanenti"
+  skipped: "Saltato: %{reason}"
+  cancelled: Annullato
+  empty_queue: Niente da trasferire. Trascina i file tra i pannelli per iniziare.
+  empty_done: Qui compariranno i trasferimenti completati.
+  empty_failed: Nessun trasferimento fallito. 🎉
+  empty_log: Ancora nessuna attività.

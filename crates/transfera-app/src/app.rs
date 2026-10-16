@@ -1,0 +1,889 @@
+//! Application state and the per-frame update loop.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use egui::{Frame, Margin, Ui};
+use rust_i18n::t;
+use transfera_core::backends::{self, Connection, local::LocalFs};
+use transfera_core::known_hosts::KnownHosts;
+use transfera_core::site::SiteStore;
+use transfera_core::transfer::{Direction, TransferRequest, sanitize_name};
+use transfera_core::{Entry, Error, Site, secrets, vfs};
+
+use crate::bridge::{AppEvent, Bridge, Side};
+use crate::settings::{self, Settings, ThemeMode};
+use crate::theme::{self, Palette};
+use crate::ui::connect_bar::{ConnectAction, ConnectBar, Status};
+use crate::ui::dialogs::{self, Dialog, DialogOutcome, SiteEditor};
+use crate::ui::file_pane::{Pane, PaneAction};
+use crate::ui::sidebar::{Sidebar, SidebarAction};
+use crate::ui::toasts::{ToastKind, Toasts};
+use crate::ui::transfers::{Level, TransferAction, TransfersPanel};
+
+pub struct TransferaApp {
+    bridge: Bridge,
+    settings: Settings,
+    palette: Palette,
+    applied: Option<bool>,
+    sites: SiteStore,
+    sites_path: PathBuf,
+    sidebar: Sidebar,
+    connect_bar: ConnectBar,
+    local: Pane,
+    remote: Pane,
+    remote_site: Option<Site>,
+    connecting: Option<Site>,
+    session: u64,
+    transfers: TransfersPanel,
+    dialog: Option<Dialog>,
+    toasts: Toasts,
+    focused: Side,
+    title: String,
+}
+
+impl TransferaApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::install_fonts(&cc.egui_ctx);
+
+        let mut settings: Settings = cc
+            .storage
+            .and_then(|s| eframe::get_value(s, settings::STORAGE_KEY))
+            .unwrap_or_default();
+        if settings.language.is_empty() {
+            settings.language = settings::detect_language();
+        }
+        rust_i18n::set_locale(&settings.language);
+
+        let bridge = Bridge::new(cc.egui_ctx.clone(), settings.concurrency);
+        bridge.transfers.set_policy(settings.overwrite);
+
+        let sites_path = SiteStore::default_path();
+        let sites = SiteStore::load(&sites_path).unwrap_or_else(|e| {
+            tracing::error!("cannot load sites: {e}");
+            SiteStore::default()
+        });
+
+        let mut local = Pane::new(Side::Local);
+        local.conn = Some(Arc::new(LocalFs::default()));
+        local.path = settings
+            .local_path
+            .clone()
+            .filter(|p| Path::new(p).is_dir())
+            .or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "/".into());
+
+        let mut app = Self {
+            bridge,
+            settings,
+            palette: Palette::dark(),
+            applied: None,
+            sites,
+            sites_path,
+            sidebar: Sidebar::default(),
+            connect_bar: ConnectBar::default(),
+            local,
+            remote: Pane::new(Side::Remote),
+            remote_site: None,
+            connecting: None,
+            session: 0,
+            transfers: TransfersPanel::default(),
+            dialog: None,
+            toasts: Toasts::default(),
+            focused: Side::Local,
+            title: String::new(),
+        };
+        app.transfers.log(Level::Info, t!("log.welcome"));
+        app.list(Side::Local);
+        app
+    }
+
+    fn pane(&mut self, side: Side) -> &mut Pane {
+        match side {
+            Side::Local => &mut self.local,
+            Side::Remote => &mut self.remote,
+        }
+    }
+
+    // ---------------------------------------------------------------- listing
+
+    fn list(&mut self, side: Side) {
+        let pane = self.pane(side);
+        let Some(conn) = pane.conn.clone() else {
+            return;
+        };
+        pane.token += 1;
+        pane.loading = true;
+        let token = pane.token;
+        let path = pane.path.clone();
+        self.bridge.spawn(async move {
+            let result = conn.list(&path).await.map_err(|e| e.to_string());
+            AppEvent::Listed {
+                side,
+                token,
+                path,
+                result,
+            }
+        });
+    }
+
+    fn navigate(&mut self, side: Side, path: String) {
+        let pane = self.pane(side);
+        pane.push_history(&path);
+        pane.path = path;
+        pane.selected.clear();
+        pane.filter.clear();
+        pane.error = None;
+        self.list(side);
+    }
+
+    // ------------------------------------------------------------- connection
+
+    fn connect(&mut self, mut site: Site) {
+        if site.password.is_none() && self.sites.get(site.id).is_some() {
+            site.password = secrets::get_password(site.id);
+        }
+        if let Some(conn) = self.remote.conn.take() {
+            self.bridge.spawn_detached(async move {
+                let _ = conn.disconnect().await;
+            });
+        }
+        self.remote.clear();
+        self.remote_site = None;
+        self.remote.connecting = true;
+        self.session += 1;
+        self.connecting = Some(site.clone());
+        self.transfers
+            .log(Level::Info, t!("log.connecting", site = site.url()));
+        let session = self.session;
+        self.bridge.spawn(async move {
+            match backends::connect(&site).await {
+                Ok(conn) => {
+                    let home = conn.home().await.unwrap_or_else(|_| "/".into());
+                    AppEvent::Connected {
+                        session,
+                        site,
+                        conn,
+                        home,
+                    }
+                }
+                Err(error) => AppEvent::ConnectFailed {
+                    session,
+                    site,
+                    error,
+                },
+            }
+        });
+    }
+
+    fn disconnect(&mut self) {
+        if let Some(conn) = self.remote.conn.take() {
+            self.bridge.spawn_detached(async move {
+                let _ = conn.disconnect().await;
+            });
+        }
+        if let Some(site) = self.remote_site.take() {
+            self.transfers.log(
+                Level::Info,
+                t!("log.disconnected", site = site.display_name()),
+            );
+        }
+        self.remote.clear();
+        self.connecting = None;
+        self.session += 1;
+    }
+
+    // ---------------------------------------------------------------- events
+
+    fn handle_event(&mut self, ev: AppEvent) {
+        match ev {
+            AppEvent::Connected {
+                session,
+                site,
+                conn,
+                home,
+            } => {
+                if session != self.session {
+                    let c = conn.clone();
+                    self.bridge.spawn_detached(async move {
+                        let _ = c.disconnect().await;
+                    });
+                    return;
+                }
+                self.connecting = None;
+                self.remote.connecting = false;
+                self.remote.conn = Some(conn.clone());
+                self.remote.title = site.display_name();
+                self.remote.protocol = Some(site.protocol);
+                let start = if site.initial_path.trim().is_empty()
+                    || site.protocol == transfera_core::Protocol::WebDav
+                {
+                    home
+                } else {
+                    transfera_core::path::normalize(&site.initial_path)
+                };
+                self.remote.path = start;
+                self.toasts.push(
+                    ToastKind::Success,
+                    t!("toast.connected", site = site.display_name()),
+                );
+                self.transfers
+                    .log(Level::Success, t!("log.connected", site = site.url()));
+                let url = site.url();
+                self.settings.history.retain(|h| h != &url);
+                self.settings.history.insert(0, url);
+                self.settings.history.truncate(10);
+                self.remote_site = Some(site);
+                self.focused = Side::Remote;
+                self.list(Side::Remote);
+            }
+            AppEvent::ConnectFailed {
+                session,
+                site,
+                error,
+            } => {
+                if session != self.session {
+                    return;
+                }
+                self.connecting = None;
+                self.remote.connecting = false;
+                match error {
+                    Error::UnknownHostKey {
+                        host,
+                        port,
+                        fingerprint,
+                        key,
+                    } => {
+                        self.dialog = Some(Dialog::HostKey {
+                            site,
+                            host,
+                            port,
+                            fingerprint,
+                            key,
+                        });
+                    }
+                    Error::HostKeyMismatch {
+                        host,
+                        expected,
+                        actual,
+                    } => {
+                        self.transfers.log(
+                            Level::Error,
+                            t!("log.hostkey_mismatch", host = host.clone()),
+                        );
+                        self.dialog = Some(Dialog::HostKeyMismatch {
+                            host,
+                            expected,
+                            actual,
+                        });
+                    }
+                    other => {
+                        let msg = other.to_string();
+                        self.transfers.log(
+                            Level::Error,
+                            t!("log.connect_failed", site = site.url(), error = msg.clone()),
+                        );
+                        self.toasts.push(ToastKind::Error, msg);
+                    }
+                }
+            }
+            AppEvent::Listed {
+                side,
+                token,
+                path,
+                result,
+            } => {
+                let pane = self.pane(side);
+                if token != pane.token {
+                    return;
+                }
+                pane.loading = false;
+                match result {
+                    Ok(mut entries) => {
+                        vfs::sort_entries(&mut entries);
+                        pane.selected
+                            .retain(|p| entries.iter().any(|e| &e.path == p));
+                        pane.entries = entries;
+                        pane.error = None;
+                        if side == Side::Local {
+                            self.settings.local_path = Some(path);
+                        }
+                    }
+                    Err(e) => {
+                        pane.entries.clear();
+                        pane.error = Some(e.clone());
+                        self.transfers.log(Level::Error, e);
+                    }
+                }
+            }
+            AppEvent::OpFinished {
+                side,
+                message,
+                error,
+            } => {
+                match error {
+                    None => self.transfers.log(Level::Info, message),
+                    Some(e) => {
+                        self.transfers.log(Level::Error, format!("{message}: {e}"));
+                        self.toasts.push(ToastKind::Error, e);
+                    }
+                }
+                self.list(side);
+            }
+            AppEvent::Transfer(ev) => {
+                let idle = matches!(ev, transfera_core::transfer::TransferEvent::Idle);
+                self.transfers.apply(ev);
+                if idle {
+                    // Refresh both panes so new files show up.
+                    self.list(Side::Local);
+                    self.list(Side::Remote);
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- actions
+
+    fn enqueue(&mut self, from: Side, entries: Vec<Entry>) {
+        let Some(site) = self.remote_site.clone() else {
+            return;
+        };
+        let Some(remote) = self.remote.conn.clone() else {
+            return;
+        };
+        let count = entries.len();
+        for e in entries {
+            let req = match from {
+                Side::Local => TransferRequest {
+                    direction: Direction::Upload,
+                    remote_path: remote.join(&self.remote.path, &e.name),
+                    local_path: PathBuf::from(&e.path),
+                    is_dir: e.is_dir(),
+                    size: e.size,
+                },
+                Side::Remote => TransferRequest {
+                    direction: Direction::Download,
+                    local_path: Path::new(&self.local.path).join(sanitize_name(&e.name)),
+                    remote_path: e.path.clone(),
+                    is_dir: e.is_dir(),
+                    size: e.size,
+                },
+            };
+            self.bridge.transfers.enqueue(site.clone(), req);
+        }
+        if count > 0 {
+            self.toasts.push(
+                ToastKind::Info,
+                t!(
+                    if count == 1 {
+                        "toast.queued_one"
+                    } else {
+                        "toast.queued"
+                    },
+                    n = count
+                ),
+            );
+        }
+    }
+
+    fn upload_os_files(&mut self, paths: Vec<PathBuf>) {
+        let entries: Vec<Entry> = paths
+            .into_iter()
+            .filter_map(|p| {
+                let meta = std::fs::metadata(&p).ok()?;
+                Some(Entry {
+                    name: p.file_name()?.to_string_lossy().into_owned(),
+                    path: p.to_string_lossy().into_owned(),
+                    kind: if meta.is_dir() {
+                        transfera_core::EntryKind::Dir
+                    } else {
+                        transfera_core::EntryKind::File
+                    },
+                    size: meta.len(),
+                    modified: None,
+                    permissions: None,
+                })
+            })
+            .collect();
+        self.enqueue(Side::Local, entries);
+    }
+
+    fn pane_action(&mut self, ctx: &egui::Context, side: Side, action: PaneAction) {
+        match action {
+            PaneAction::Navigate(path) => self.navigate(side, path),
+            PaneAction::Refresh => {
+                self.pane(side).error = None;
+                self.list(side);
+            }
+            PaneAction::Transfer(entries) => self.enqueue(side, entries),
+            PaneAction::Dropped(rows) => self.enqueue(rows.from, rows.entries),
+            PaneAction::OsFiles(paths) => self.upload_os_files(paths),
+            PaneAction::NewFolder => {
+                self.dialog = Some(Dialog::NewFolder {
+                    side,
+                    name: String::new(),
+                })
+            }
+            PaneAction::Rename(entry) => {
+                self.dialog = Some(Dialog::Rename {
+                    side,
+                    name: entry.name.clone(),
+                    entry,
+                })
+            }
+            PaneAction::Delete(entries) => {
+                if !entries.is_empty() {
+                    self.dialog = Some(Dialog::ConfirmDelete { side, entries });
+                }
+            }
+            PaneAction::Connect => self.open_new_site(),
+            PaneAction::CopyPath(path) => {
+                ctx.copy_text(path);
+                self.toasts.push(ToastKind::Info, t!("toast.copied"));
+            }
+        }
+    }
+
+    fn open_new_site(&mut self) {
+        let site = Site {
+            color: (self.sites.sites.len() % theme::AVATAR_COLORS.len()) as u8,
+            ..Site::default()
+        };
+        self.dialog = Some(Dialog::SiteEditor(SiteEditor::new(site, true)));
+    }
+
+    fn run_op<F>(&mut self, side: Side, message: String, op: F)
+    where
+        F: FnOnce(Connection) -> futures::future::BoxFuture<'static, transfera_core::Result<()>>,
+    {
+        let Some(conn) = self.pane(side).conn.clone() else {
+            return;
+        };
+        let fut = op(conn);
+        self.bridge.spawn(async move {
+            let error = fut.await.err().map(|e| e.to_string());
+            AppEvent::OpFinished {
+                side,
+                message,
+                error,
+            }
+        });
+    }
+
+    fn dialog_outcome(&mut self, outcome: DialogOutcome) {
+        match outcome {
+            DialogOutcome::None => {}
+            DialogOutcome::Close => self.dialog = None,
+            DialogOutcome::SaveSite { site, connect } => {
+                self.dialog = None;
+                let mut stored = site.clone();
+                stored.password = None;
+                if site.save_password {
+                    if let Some(pw) = &site.password
+                        && let Err(e) = secrets::set_password(site.id, pw)
+                    {
+                        self.toasts.push(ToastKind::Error, e.to_string());
+                    }
+                } else {
+                    secrets::delete_password(site.id);
+                }
+                self.sites.upsert(stored);
+                match self.sites.save(&self.sites_path) {
+                    Ok(()) => self.toasts.push(
+                        ToastKind::Success,
+                        t!("toast.site_saved", site = site.display_name()),
+                    ),
+                    Err(e) => self.toasts.push(ToastKind::Error, e.to_string()),
+                }
+                if connect {
+                    self.connect(site);
+                } else if let Some(current) = &mut self.remote_site
+                    && current.id == site.id
+                {
+                    current.name = site.name.clone();
+                    self.remote.title = site.display_name();
+                }
+            }
+            DialogOutcome::TrustHost {
+                site,
+                host,
+                port,
+                key,
+            } => {
+                self.dialog = None;
+                match KnownHosts::load_default().and_then(|mut kh| kh.add(&host, port, &key)) {
+                    Ok(()) => {
+                        self.transfers
+                            .log(Level::Info, t!("log.hostkey_trusted", host = host));
+                        self.connect(site);
+                    }
+                    Err(e) => self.toasts.push(ToastKind::Error, e.to_string()),
+                }
+            }
+            DialogOutcome::CreateFolder { side, name } => {
+                self.dialog = None;
+                let Some(conn) = self.pane(side).conn.clone() else {
+                    return;
+                };
+                let path = conn.join(&self.pane(side).path, &name);
+                let msg = t!("log.folder_created", path = path.clone()).to_string();
+                self.run_op(side, msg, move |c| {
+                    Box::pin(async move { c.mkdir(&path).await })
+                });
+            }
+            DialogOutcome::Rename { side, entry, name } => {
+                self.dialog = None;
+                let Some(conn) = self.pane(side).conn.clone() else {
+                    return;
+                };
+                let dir = conn
+                    .parent(&entry.path)
+                    .unwrap_or_else(|| self.pane(side).path.clone());
+                let to = conn.join(&dir, &name);
+                let msg = t!("log.renamed", from = entry.name.clone(), to = name).to_string();
+                self.run_op(side, msg, move |c| {
+                    Box::pin(async move { c.rename(&entry.path, &to).await })
+                });
+            }
+            DialogOutcome::Delete { side, entries } => {
+                self.dialog = None;
+                let msg = t!(
+                    if entries.len() == 1 {
+                        "log.deleted_one"
+                    } else {
+                        "log.deleted"
+                    },
+                    n = entries.len()
+                )
+                .to_string();
+                self.pane(side).selected.clear();
+                self.run_op(side, msg, move |c| {
+                    Box::pin(async move {
+                        for e in &entries {
+                            vfs::remove_recursive(c.as_ref(), e).await?;
+                        }
+                        Ok(())
+                    })
+                });
+            }
+            DialogOutcome::DeleteSite(site) => {
+                self.dialog = None;
+                self.sites.remove(site.id);
+                secrets::delete_password(site.id);
+                if let Err(e) = self.sites.save(&self.sites_path) {
+                    self.toasts.push(ToastKind::Error, e.to_string());
+                }
+            }
+            DialogOutcome::ApplySettings(s) => {
+                self.dialog = None;
+                let refresh = s.show_hidden != self.settings.show_hidden;
+                self.bridge.transfers.set_policy(s.overwrite);
+                let language = self.settings.language.clone();
+                self.settings = Settings { language, ..s };
+                if refresh {
+                    self.list(Side::Local);
+                }
+                self.toasts
+                    .push(ToastKind::Success, t!("toast.settings_saved"));
+            }
+        }
+    }
+
+    fn sidebar_action(&mut self, action: SidebarAction) {
+        match action {
+            SidebarAction::Connect(site) => self.connect(site),
+            SidebarAction::NewSite => self.open_new_site(),
+            SidebarAction::Edit(site) => {
+                self.dialog = Some(Dialog::SiteEditor(SiteEditor::new(site, false)))
+            }
+            SidebarAction::Duplicate(site) => {
+                let mut copy = site.clone();
+                copy.id = uuid::Uuid::new_v4();
+                copy.name = format!("{} {}", site.display_name(), t!("sidebar.copy_suffix"));
+                if let Some(pw) = secrets::get_password(site.id) {
+                    let _ = secrets::set_password(copy.id, &pw);
+                }
+                self.sites.upsert(copy);
+                if let Err(e) = self.sites.save(&self.sites_path) {
+                    self.toasts.push(ToastKind::Error, e.to_string());
+                }
+            }
+            SidebarAction::Delete(site) => self.dialog = Some(Dialog::ConfirmDeleteSite(site)),
+            SidebarAction::CycleTheme => {
+                self.settings.theme = match self.settings.theme {
+                    ThemeMode::System => ThemeMode::Light,
+                    ThemeMode::Light => ThemeMode::Dark,
+                    ThemeMode::Dark => ThemeMode::System,
+                };
+            }
+            SidebarAction::SetLanguage(code) => {
+                self.settings.language = code.to_owned();
+                rust_i18n::set_locale(code);
+            }
+            SidebarAction::OpenSettings => {
+                self.dialog = Some(Dialog::Settings(self.settings.clone()))
+            }
+        }
+    }
+
+    fn transfer_action(&mut self, action: TransferAction) {
+        match action {
+            TransferAction::Cancel(id) => self.bridge.transfers.cancel(id),
+            TransferAction::CancelAll => self.bridge.transfers.cancel_all(),
+            TransferAction::TogglePause => {
+                let paused = !self.bridge.transfers.is_paused();
+                self.bridge.transfers.set_paused(paused);
+                self.transfers.paused = paused;
+            }
+            TransferAction::Retry(id) => {
+                let Some(job) = self.transfers.jobs.get(&id) else {
+                    return;
+                };
+                match &self.remote_site {
+                    Some(site) if site.display_name() == job.info.site_name => {
+                        let req = TransferRequest {
+                            direction: job.info.direction,
+                            local_path: job.info.local_path.clone(),
+                            remote_path: job.info.remote_path.clone(),
+                            is_dir: job.info.is_dir,
+                            size: job.info.size,
+                        };
+                        self.bridge.transfers.enqueue(site.clone(), req);
+                        self.transfers.jobs.remove(&id);
+                    }
+                    _ => self.toasts.push(
+                        ToastKind::Error,
+                        t!("toast.retry_needs_site", site = job.info.site_name.clone()),
+                    ),
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ view
+
+    fn resolve_palette(&mut self, ctx: &egui::Context) {
+        let dark = match self.settings.theme {
+            ThemeMode::Dark => true,
+            ThemeMode::Light => false,
+            ThemeMode::System => ctx
+                .system_theme()
+                .map(|t| t == egui::Theme::Dark)
+                .unwrap_or(true),
+        };
+        if self.applied != Some(dark) {
+            self.palette = if dark {
+                Palette::dark()
+            } else {
+                Palette::light()
+            };
+            theme::apply(ctx, &self.palette);
+            self.applied = Some(dark);
+        }
+    }
+
+    fn update_title(&mut self, ctx: &egui::Context) {
+        let title = match &self.remote_site {
+            Some(site) => format!("{} — Transfera", site.display_name()),
+            None => "Transfera".to_owned(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
+    fn central(&mut self, ui: &mut Ui) {
+        let p = self.palette;
+        let gap = 12.0;
+        let avail = ui.available_rect_before_wrap();
+        let w = ((avail.width() - gap) / 2.0).max(200.0);
+        let left_rect = egui::Rect::from_min_size(avail.min, egui::vec2(w, avail.height()));
+        let right_rect = egui::Rect::from_min_size(
+            egui::pos2(avail.min.x + w + gap, avail.min.y),
+            egui::vec2(w, avail.height()),
+        );
+
+        // Focus follows the last click.
+        if let Some(pos) = ui.input(|i| {
+            i.pointer
+                .any_pressed()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        }) {
+            if left_rect.contains(pos) {
+                self.focused = Side::Local;
+            } else if right_rect.contains(pos) {
+                self.focused = Side::Remote;
+            }
+        }
+
+        let remote_connected = self.remote.is_connected();
+        let show_hidden = self.settings.show_hidden;
+        let modal_open = self.dialog.is_some();
+        let focused = self.focused;
+
+        let mut local_actions = Vec::new();
+        let mut remote_actions = Vec::new();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
+            local_actions = self.local.ui(
+                ui,
+                &p,
+                remote_connected,
+                show_hidden,
+                focused == Side::Local && !modal_open,
+            );
+        });
+        ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+            remote_actions = self.remote.ui(
+                ui,
+                &p,
+                true,
+                show_hidden,
+                focused == Side::Remote && !modal_open,
+            );
+        });
+        ui.allocate_rect(avail, egui::Sense::hover());
+
+        let ctx = ui.ctx().clone();
+        for a in local_actions {
+            self.pane_action(&ctx, Side::Local, a);
+        }
+        for a in remote_actions {
+            self.pane_action(&ctx, Side::Remote, a);
+        }
+    }
+}
+
+impl eframe::App for TransferaApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        for ev in self.bridge.poll() {
+            self.handle_event(ev);
+        }
+        self.resolve_palette(&ctx);
+        self.update_title(&ctx);
+        let p = self.palette;
+
+        // Sidebar.
+        let sidebar_actions = egui::Panel::left("sidebar")
+            .exact_size(248.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .fill(p.sidebar)
+                    .inner_margin(Margin::symmetric(14, 0))
+                    .stroke(egui::Stroke::new(1.0, p.border)),
+            )
+            .show(ui, |ui| {
+                self.sidebar.ui(
+                    ui,
+                    &p,
+                    &self.sites.sites,
+                    self.remote_site.as_ref().map(|s| s.id),
+                    self.settings.theme,
+                    &self.settings.language,
+                )
+            })
+            .inner;
+        for a in sidebar_actions {
+            self.sidebar_action(a);
+        }
+
+        // Top bar.
+        let saved = self
+            .remote_site
+            .as_ref()
+            .is_some_and(|s| self.sites.get(s.id).is_some());
+        let connect_actions = egui::Panel::top("topbar")
+            .show_separator_line(false)
+            .frame(Frame::new().fill(p.bg).inner_margin(Margin {
+                left: 14,
+                right: 14,
+                top: 14,
+                bottom: 10,
+            }))
+            .show(ui, |ui| {
+                self.connect_bar.ui(
+                    ui,
+                    &p,
+                    Status {
+                        site: self.remote_site.as_ref(),
+                        connecting: self.connecting.as_ref(),
+                        saved,
+                    },
+                )
+            })
+            .inner;
+        for a in connect_actions {
+            match a {
+                ConnectAction::Connect(site) => {
+                    self.connect_bar.protocol = site.protocol;
+                    self.connect_bar.port = site.port.to_string();
+                    self.connect(site);
+                }
+                ConnectAction::Disconnect => self.disconnect(),
+                ConnectAction::Cancel => {
+                    self.session += 1;
+                    self.connecting = None;
+                    self.remote.connecting = false;
+                }
+                ConnectAction::SaveSite(site) => {
+                    self.dialog = Some(Dialog::SiteEditor(SiteEditor::new(site, true)))
+                }
+            }
+        }
+
+        // Transfers.
+        let transfer_actions = egui::Panel::bottom("transfers")
+            .resizable(true)
+            .show_separator_line(false)
+            .default_size(self.settings.transfers_height)
+            .size_range(130.0..=600.0)
+            .frame(Frame::new().fill(p.bg).inner_margin(Margin {
+                left: 14,
+                right: 14,
+                top: 6,
+                bottom: 14,
+            }))
+            .show(ui, |ui| {
+                self.settings.transfers_height = ui.available_height() + 20.0;
+                self.transfers.ui(ui, &p)
+            })
+            .inner;
+        for a in transfer_actions {
+            self.transfer_action(a);
+        }
+
+        // Panes.
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(p.bg).inner_margin(Margin {
+                left: 14,
+                right: 14,
+                top: 0,
+                bottom: 6,
+            }))
+            .show(ui, |ui| self.central(ui));
+
+        // Modal + toasts on top.
+        if let Some(dialog) = &mut self.dialog {
+            let outcome = dialogs::show(&ctx, &p, dialog);
+            self.dialog_outcome(outcome);
+        }
+        self.toasts.show(&ctx, &p, 28.0);
+
+        // Keep progress animating while transfers run.
+        if self.bridge.transfers.pending() > 0 || self.connecting.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, settings::STORAGE_KEY, &self.settings);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.bridge.transfers.cancel_all();
+    }
+}

@@ -1,0 +1,184 @@
+action:
+  back: Back
+  cancel: Cancel
+  close: Close
+  connect: Connect
+  copy_path: Copy path
+  create: Create
+  delete: Delete
+  delete_n: "Delete (%{n})"
+  disconnect: Disconnect
+  download: Download
+  download_n: "Download (%{n})"
+  duplicate: Duplicate
+  edit: Edit
+  forward: Forward
+  new_folder: New folder
+  new_site: New site
+  open: Open
+  refresh: Refresh
+  rename: Rename
+  retry: Retry
+  save: Save
+  up: Parent folder
+  upload: Upload
+  upload_n: "Upload (%{n})"
+
+col:
+  name: Name
+  size: Size
+  modified: Modified
+  permissions: Permissions
+
+connect:
+  access_key: Access key
+  bad_port: The port must be a number between 1 and 65535
+  bucket_hint: bucket name
+  encrypted: Encrypted connection
+  host_hint: host or sftp://user@host
+  password: Password
+  save_site: Save as site
+  secret_key: Secret key
+  user: Username
+
+dialog:
+  delete_body: The selected items will be permanently deleted. This cannot be undone.
+  delete_recursive: Folders are deleted together with everything inside them.
+  delete_site: Delete site?
+  delete_site_body: The saved site and its stored password will be removed from this computer.
+  delete_title: Delete permanently?
+  folder_name: Folder name
+  n_items: "%{n} items"
+  new_folder: New folder
+  rename: Rename
+
+hostkey:
+  title: Verify the server's identity
+  body: This is the first time you connect to this server. Make sure the fingerprint below matches the one published by your server administrator before trusting it.
+  fingerprint: SHA-256 fingerprint
+  trust: Trust and connect
+  mismatch_title: Host key has changed!
+  mismatch_body: The server presented a different key than the one you trusted before. This may mean someone is intercepting the connection. If the server was legitimately reinstalled, remove its entry from Transfera's known_hosts file and connect again.
+  expected: Trusted key
+  actual: Presented key
+
+log:
+  welcome: Welcome to Transfera. Pick a site or use quick connect to get started.
+  connecting: "Connecting to %{site}…"
+  connected: "Connected to %{site}"
+  connect_failed: "Connection to %{site} failed: %{error}"
+  disconnected: "Disconnected from %{site}"
+  uploaded: "Uploaded %{name} (%{size})"
+  downloaded: "Downloaded %{name} (%{size})"
+  skipped: "Skipped %{name}: %{reason}"
+  failed: "%{name} failed: %{error}"
+  folder_created: "Created folder %{path}"
+  renamed: "Renamed %{from} → %{to}"
+  deleted: "Deleted %{n} items"
+  deleted_one: "Deleted 1 item"
+  hostkey_trusted: "Trusted host key for %{host}"
+  hostkey_mismatch: "Host key mismatch for %{host}: connection refused"
+
+pane:
+  local: This computer
+  remote: Remote
+  no_path: Not connected
+  not_connected: Not connected
+  not_connected_hint: Pick a saved site on the left, use quick connect above, or create a new site.
+  error: Something went wrong
+  empty: This folder is empty
+  empty_hint: Drag files here to upload them.
+  no_match: No matches
+  no_match_hint: Try a different filter.
+  filter: Filter
+  items: "%{n} items"
+  items_one: "1 item"
+  selected: "%{n} selected · %{size}"
+  selected_one: "1 selected · %{size}"
+  drop_here: Drop to transfer here
+  drop_upload: Drop to upload
+  dragging: "%{n} items"
+  dragging_one: "1 item"
+  edit_path: Type a path
+
+policy:
+  overwrite: Always overwrite
+  newer: Overwrite if source is newer
+  size: Overwrite if size differs
+  skip: Skip existing files
+
+settings:
+  title: Settings
+  concurrency: Parallel transfers
+  restart: applies after restart
+  overwrite: When a file exists
+  hidden: Show hidden files
+
+sidebar:
+  sites: Sites
+  search: Search sites
+  no_sites: No saved sites yet.
+  no_match: No site matches your search.
+  copy_suffix: (copy)
+  theme_system: "Theme: follow system"
+  theme_light: "Theme: light"
+  theme_dark: "Theme: dark"
+
+site:
+  new_title: New site
+  edit_title: Edit site
+  subtitle: Connection details are stored locally; passwords go to your OS keychain.
+  protocol: Protocol
+  name: Name
+  name_hint: My server
+  host: Host
+  endpoint: Endpoint
+  endpoint_hint: empty for AWS, or s3.example.com
+  bucket: Bucket
+  region: Region
+  passphrase: Key passphrase
+  save_password: Remember password in the system keychain
+  key: Private key
+  key_hint: empty = password authentication
+  browse: Browse…
+  initial_path: Start folder
+  group: Group
+  group_hint: optional, e.g. Production
+  color: Colour
+  advanced: Advanced options
+  passive: Passive mode (recommended)
+  implicit_tls: Implicit TLS (port 990)
+  accept_invalid: Accept self-signed or invalid certificates
+  use_tls: Use HTTPS
+  path_style: Path-style URLs (MinIO, self-hosted)
+  no_advanced: No advanced options for this protocol.
+  save_connect: Save & connect
+
+toast:
+  connected: "Connected to %{site}"
+  copied: Path copied to clipboard
+  queued: "%{n} items added to the queue"
+  queued_one: "1 item added to the queue"
+  retry_needs_site: "Connect to %{site} to retry this transfer"
+  settings_saved: Settings saved
+  site_saved: "Site “%{site}” saved"
+
+transfers:
+  queue: Queue
+  done: Completed
+  failed: Failed
+  log: Activity
+  clear: Clear finished
+  cancel_all: Cancel all
+  pause: Pause queue
+  resume: Resume queue
+  paused: Paused
+  waiting: Waiting…
+  scanning: Scanning folder…
+  eta: "%{eta} left"
+  skipped: "Skipped: %{reason}"
+  cancelled: Cancelled
+  empty_queue: Nothing to transfer. Drag files between the panes to start.
+  empty_done: Completed transfers will appear here.
+  empty_failed: No failed transfers. 🎉
+  empty_log: No activity yet.
