@@ -144,10 +144,13 @@ jobs:
           ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v4
         with:
-          path: dist
+          path: artifacts
           merge-multiple: true
       - name: Checksums
         run: |
+          # Artifacts keep their dist/ and installers/ sub-folders: flatten them.
+          mkdir dist
+          find artifacts -type f -exec mv {} dist/ \;
           cd dist
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
