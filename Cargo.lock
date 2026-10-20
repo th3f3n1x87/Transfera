@@ -7113,7 +7113,7 @@ dependencies = [
 
 [[package]]
 name = "transfera-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7140,7 +7140,7 @@ dependencies = [
 
 [[package]]
 name = "transfera-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
