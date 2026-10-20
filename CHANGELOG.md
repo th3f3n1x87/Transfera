@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-10-20
+
 ### Added
 
 - **SCP** protocol: transfers use the classic `scp -t`/`scp -f` protocol over SSH, browsing and
@@ -85,5 +87,6 @@ First public release of Transfera 🎉
   publishes binaries for Windows, Linux and macOS (Intel + Apple Silicon) with SHA-256 checksums.
 - `test_servers` example that serves a demo folder over FTP and WebDAV for local testing.
 
-[Unreleased]: https://github.com/th3f3n1x87/transfera/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/th3f3n1x87/transfera/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/th3f3n1x87/transfera/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/th3f3n1x87/transfera/releases/tag/v0.1.0

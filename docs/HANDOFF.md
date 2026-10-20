@@ -208,7 +208,7 @@ Architecture details: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 Release page: <https://github.com/th3f3n1x87/transfera/releases/tag/v0.1.0>
 
-## 9b. Verification log for the resume / SCP / tray work (unreleased, 2026-10-20)
+## 9b. Verification log for v0.2.0 (resume / SCP / tray, 2026-10-20)
 
 | Check | Result |
 | --- | --- |
