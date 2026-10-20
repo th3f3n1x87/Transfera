@@ -17,31 +17,39 @@ pub enum Side {
     Remote,
 }
 
+/// Identifies a session tab; events carry it so results land in the tab that asked for them.
+pub type TabId = u64;
+
 /// Results delivered back to the UI.
 pub enum AppEvent {
     Connected {
+        tab: TabId,
         session: u64,
         site: Site,
         conn: Connection,
         home: String,
     },
     ConnectFailed {
+        tab: TabId,
         session: u64,
         site: Site,
         error: Error,
     },
     /// Result of re-opening the current site after the connection dropped.
     Reconnected {
+        tab: TabId,
         session: u64,
         result: Result<Connection, Error>,
     },
     Listed {
+        tab: TabId,
         side: Side,
         token: u64,
         path: String,
         result: Result<Vec<Entry>, Error>,
     },
     OpFinished {
+        tab: TabId,
         side: Side,
         message: String,
         error: Option<Error>,

@@ -20,6 +20,8 @@ pub const COMPACT_BELOW: f32 = 1020.0;
 
 pub enum SidebarAction {
     Connect(Site),
+    /// Opens a second session to the site even when it is already open.
+    ConnectNewTab(Site),
     NewSite,
     /// New site pre-filled with this group.
     NewSiteIn(String),
@@ -48,7 +50,8 @@ pub struct SidebarState<'a> {
     pub sites: &'a [Site],
     pub groups: &'a [String],
     pub collapsed: &'a [String],
-    pub connected: Option<Uuid>,
+    /// Sites with an open session in some tab.
+    pub connected: &'a [Uuid],
     pub theme_mode: ThemeMode,
     pub language: &'a str,
 }
@@ -286,7 +289,7 @@ impl Sidebar {
                     ordered
                         .sort_by_key(|s| (s.group.to_lowercase(), s.display_name().to_lowercase()));
                     for site in ordered {
-                        let connected = state.connected == Some(site.id);
+                        let connected = state.connected.contains(&site.id);
                         let resp = rail_avatar(ui, p, site, connected);
                         let resp = resp.on_hover_text(format!(
                             "{}\n{} · {}",
@@ -491,7 +494,7 @@ fn site_row(
     indent: f32,
     actions: &mut Vec<SidebarAction>,
 ) {
-    let connected = state.connected == Some(site.id);
+    let connected = state.connected.contains(&site.id);
     let height = 46.0;
     let (full, resp) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
@@ -605,6 +608,17 @@ fn site_menu(
             .clicked()
         {
             actions.push(SidebarAction::Connect(site.clone()));
+            ui.close();
+        }
+        if ui
+            .button(format!(
+                "{}  {}",
+                icons::PLUS_SQUARE,
+                t!("sidebar.open_new_tab")
+            ))
+            .clicked()
+        {
+            actions.push(SidebarAction::ConnectNewTab(site.clone()));
             ui.close();
         }
         if ui

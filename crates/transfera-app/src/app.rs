@@ -1,26 +1,27 @@
 //! Application state and the per-frame update loop.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use egui::{Frame, Margin, Ui};
+use egui::{Frame, Key, Margin, Modifiers, Ui};
 use rust_i18n::t;
-use transfera_core::backends::{self, Connection, local::LocalFs};
+use transfera_core::backends::{self, Connection};
 use transfera_core::known_hosts::KnownHosts;
 use transfera_core::site::{self as sites, SiteStore};
 use transfera_core::transfer::{Direction, TransferRequest, sanitize_name};
 use transfera_core::{Entry, Error, Site, secrets, vfs};
 
-use crate::bridge::{AppEvent, Bridge, Side};
+use crate::bridge::{AppEvent, Bridge, Side, TabId};
 use crate::instance::{self, Request};
 use crate::protocols::{self, Launch};
+use crate::session::Session;
 use crate::settings::{self, Settings, ThemeMode};
 use crate::theme::{self, Palette};
 use crate::tray::{Tray, TrayCommand};
 use crate::ui::connect_bar::{ConnectAction, ConnectBar, Status};
 use crate::ui::dialogs::{self, Dialog, DialogOutcome, SiteEditor};
-use crate::ui::file_pane::{Pane, PaneAction};
+use crate::ui::file_pane::PaneAction;
 use crate::ui::sidebar::{self, Sidebar, SidebarAction, SidebarState};
+use crate::ui::tabs::{self, TabAction, TabInfo, TabState};
 use crate::ui::toasts::{ToastKind, Toasts};
 use crate::ui::transfers::{Level, TransferAction, TransfersPanel};
 
@@ -33,19 +34,13 @@ pub struct TransferaApp {
     sites_path: PathBuf,
     sidebar: Sidebar,
     connect_bar: ConnectBar,
-    local: Pane,
-    remote: Pane,
-    remote_site: Option<Site>,
-    connecting: Option<Site>,
-    session: u64,
-    /// The current site is being re-opened after its connection dropped.
-    reconnecting: bool,
-    /// A failed listing already triggered one automatic reconnect (avoids loops).
-    auto_reconnected: bool,
+    /// Open session tabs (never empty) and the one on screen.
+    tabs: Vec<Session>,
+    active: usize,
+    next_tab: TabId,
     transfers: TransfersPanel,
     dialog: Option<Dialog>,
     toasts: Toasts,
-    focused: Side,
     title: String,
     tray: Option<Tray>,
     instance: instance::Listener,
@@ -87,9 +82,7 @@ impl TransferaApp {
             SiteStore::default()
         });
 
-        let mut local = Pane::new(Side::Local);
-        local.conn = Some(Arc::new(LocalFs::default()));
-        local.path = settings
+        let local_path = settings
             .local_path
             .clone()
             .filter(|p| Path::new(p).is_dir())
@@ -105,17 +98,12 @@ impl TransferaApp {
             sites_path,
             sidebar: Sidebar::default(),
             connect_bar: ConnectBar::default(),
-            local,
-            remote: Pane::new(Side::Remote),
-            remote_site: None,
-            connecting: None,
-            session: 0,
-            reconnecting: false,
-            auto_reconnected: false,
+            tabs: vec![Session::new(1, local_path)],
+            active: 0,
+            next_tab: 2,
             transfers: TransfersPanel::default(),
             dialog: None,
             toasts: Toasts::default(),
-            focused: Side::Local,
             title: String::new(),
             tray: Tray::new(&cc.egui_ctx),
             instance,
@@ -150,21 +138,151 @@ impl TransferaApp {
                 ),
             );
         }
-        app.list(Side::Local);
+        app.list(1, Side::Local);
         app
     }
 
-    fn pane(&mut self, side: Side) -> &mut Pane {
-        match side {
-            Side::Local => &mut self.local,
-            Side::Remote => &mut self.remote,
+    // ------------------------------------------------------------------- tabs
+
+    fn tab(&mut self, id: TabId) -> Option<&mut Session> {
+        self.tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    fn current(&mut self) -> &mut Session {
+        &mut self.tabs[self.active]
+    }
+
+    fn active_id(&self) -> TabId {
+        self.tabs[self.active].id
+    }
+
+    /// Opens an empty tab next to the current one, starting in the same local folder.
+    fn new_tab(&mut self) -> TabId {
+        let id = self.next_tab;
+        self.next_tab += 1;
+        let local_path = self.tabs[self.active].local.path.clone();
+        self.tabs
+            .insert(self.active + 1, Session::new(id, local_path));
+        self.active += 1;
+        self.list(id, Side::Local);
+        id
+    }
+
+    /// The tab a new connection goes to: the current one when it is free, a new one otherwise.
+    fn tab_for_connection(&mut self) -> TabId {
+        if self.tabs[self.active].is_idle() {
+            self.active_id()
+        } else {
+            self.new_tab()
+        }
+    }
+
+    fn tab_with_site(&self, id: uuid::Uuid) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|t| t.site().is_some_and(|s| s.id == id))
+    }
+
+    /// Connects a site from the sidebar: shows its tab when it is already open.
+    fn open_site(&mut self, site: Site) {
+        if let Some(i) = self.tab_with_site(site.id) {
+            self.active = i;
+        } else {
+            let tab = self.tab_for_connection();
+            self.connect(tab, site);
+        }
+    }
+
+    fn close_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let id = self.tabs[index].id;
+        self.disconnect(id);
+        if self.tabs.len() == 1 {
+            // The last tab stays, just disconnected.
+            return;
+        }
+        self.tabs.remove(index);
+        if self.active > index || self.active == self.tabs.len() {
+            self.active -= 1;
+        }
+    }
+
+    fn close_other_tabs(&mut self, keep: usize) {
+        let keep_id = self.tabs[keep].id;
+        let others: Vec<TabId> = self
+            .tabs
+            .iter()
+            .map(|t| t.id)
+            .filter(|id| *id != keep_id)
+            .collect();
+        for id in others {
+            self.disconnect(id);
+        }
+        self.tabs.retain(|t| t.id == keep_id);
+        self.active = 0;
+    }
+
+    /// Opens a second session to the same server, in the same folders.
+    fn duplicate_tab(&mut self, index: usize) {
+        let source = &self.tabs[index];
+        let Some(mut site) = source.site().cloned() else {
+            return;
+        };
+        if source.remote.is_connected() && !source.remote.path.is_empty() {
+            site.initial_path = source.remote.path.clone();
+        }
+        self.active = index;
+        let id = self.new_tab();
+        self.connect(id, site);
+    }
+
+    fn tab_action(&mut self, action: TabAction) {
+        match action {
+            TabAction::Select(i) => self.active = i.min(self.tabs.len() - 1),
+            TabAction::Close(i) => self.close_tab(i),
+            TabAction::CloseOthers(i) => self.close_other_tabs(i),
+            TabAction::Duplicate(i) => self.duplicate_tab(i),
+            TabAction::New => {
+                self.new_tab();
+            }
+        }
+    }
+
+    /// Ctrl+T new tab, Ctrl+W close it, Ctrl+(Shift+)Tab cycle through tabs.
+    fn tab_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let (new, close, prev, next) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::COMMAND, Key::T),
+                i.consume_key(Modifiers::COMMAND, Key::W),
+                // Shift first: the plain pattern would also match Ctrl+Shift+Tab.
+                i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Tab),
+                i.consume_key(Modifiers::COMMAND, Key::Tab),
+            )
+        });
+        let n = self.tabs.len();
+        if new {
+            self.new_tab();
+        } else if close {
+            self.close_tab(self.active);
+        } else if prev {
+            self.active = (self.active + n - 1) % n;
+        } else if next {
+            self.active = (self.active + 1) % n;
         }
     }
 
     // ---------------------------------------------------------------- listing
 
-    fn list(&mut self, side: Side) {
-        let pane = self.pane(side);
+    fn list(&mut self, tab: TabId, side: Side) {
+        let Some(s) = self.tabs.iter_mut().find(|t| t.id == tab) else {
+            return;
+        };
+        let pane = s.pane(side);
         let Some(conn) = pane.conn.clone() else {
             return;
         };
@@ -175,6 +293,7 @@ impl TransferaApp {
         self.bridge.spawn(async move {
             let result = conn.list(&path).await;
             AppEvent::Listed {
+                tab,
                 side,
                 token,
                 path,
@@ -183,42 +302,49 @@ impl TransferaApp {
         });
     }
 
-    fn navigate(&mut self, side: Side, path: String) {
-        let pane = self.pane(side);
+    fn navigate(&mut self, tab: TabId, side: Side, path: String) {
+        let Some(s) = self.tab(tab) else {
+            return;
+        };
+        let pane = s.pane(side);
         pane.push_history(&path);
         pane.path = path;
         pane.selected.clear();
         pane.filter.clear();
         pane.error = None;
-        self.list(side);
+        self.list(tab, side);
     }
 
     // ------------------------------------------------------------- connection
 
-    fn connect(&mut self, mut site: Site) {
+    fn connect(&mut self, tab: TabId, mut site: Site) {
         if site.password.is_none() && self.sites.get(site.id).is_some() {
             site.password = secrets::get_password(site.id);
         }
-        if let Some(conn) = self.remote.conn.take() {
+        let Some(s) = self.tabs.iter_mut().find(|t| t.id == tab) else {
+            return;
+        };
+        if let Some(conn) = s.remote.conn.take() {
             self.bridge.spawn_detached(async move {
                 let _ = conn.disconnect().await;
             });
         }
-        self.remote.clear();
-        self.remote_site = None;
-        self.remote.connecting = true;
-        self.session += 1;
-        self.reconnecting = false;
-        self.auto_reconnected = false;
-        self.connecting = Some(site.clone());
+        s.remote.clear();
+        s.remote_site = None;
+        s.remote.connecting = true;
+        s.session += 1;
+        s.reconnecting = false;
+        s.auto_reconnected = false;
+        s.connecting = Some(site.clone());
+        let session = s.session;
         self.transfers
             .log(Level::Info, t!("log.connecting", site = site.url()));
-        let session = self.session;
         self.bridge.spawn(async move {
             match backends::connect(&site).await {
                 Ok(conn) => {
                     let home = conn.home().await.unwrap_or_else(|_| "/".into());
                     AppEvent::Connected {
+                        tab,
                         session,
                         site,
                         conn,
@@ -226,6 +352,7 @@ impl TransferaApp {
                     }
                 }
                 Err(error) => AppEvent::ConnectFailed {
+                    tab,
                     session,
                     site,
                     error,
@@ -234,24 +361,28 @@ impl TransferaApp {
         });
     }
 
-    /// Opens a fresh connection to the current site and lists the folder that was shown,
+    /// Opens a fresh connection to the tab's site and lists the folder that was shown,
     /// e.g. after the server or the network dropped the previous one.
-    fn reconnect(&mut self) {
-        let Some(site) = self.remote_site.clone() else {
+    fn reconnect(&mut self, tab: TabId) {
+        let Some(s) = self.tabs.iter_mut().find(|t| t.id == tab) else {
             return;
         };
-        if self.reconnecting {
+        let Some(site) = s.remote_site.clone() else {
+            return;
+        };
+        if s.reconnecting {
             return;
         }
-        self.reconnecting = true;
-        self.session += 1;
-        self.remote.error = None;
-        self.remote.loading = true;
+        s.reconnecting = true;
+        s.session += 1;
+        s.remote.error = None;
+        s.remote.loading = true;
+        let session = s.session;
         self.transfers
             .log(Level::Info, t!("log.reconnecting", site = site.url()));
-        let session = self.session;
         self.bridge.spawn(async move {
             AppEvent::Reconnected {
+                tab,
                 session,
                 result: backends::connect(&site).await,
             }
@@ -284,7 +415,8 @@ impl TransferaApp {
             }
             site = saved;
         }
-        self.connect(site);
+        let tab = self.tab_for_connection();
+        self.connect(tab, site);
     }
 
     fn show_window(&mut self, ctx: &egui::Context) {
@@ -339,22 +471,39 @@ impl TransferaApp {
         }
     }
 
-    fn disconnect(&mut self) {
-        if let Some(conn) = self.remote.conn.take() {
+    fn disconnect(&mut self, tab: TabId) {
+        let Some(s) = self.tabs.iter_mut().find(|t| t.id == tab) else {
+            return;
+        };
+        if let Some(conn) = s.remote.conn.take() {
             self.bridge.spawn_detached(async move {
                 let _ = conn.disconnect().await;
             });
         }
-        if let Some(site) = self.remote_site.take() {
+        if let Some(site) = s.remote_site.take() {
             self.transfers.log(
                 Level::Info,
                 t!("log.disconnected", site = site.display_name()),
             );
         }
-        self.remote.clear();
-        self.connecting = None;
-        self.reconnecting = false;
-        self.session += 1;
+        s.remote.clear();
+        s.connecting = None;
+        s.reconnecting = false;
+        s.session += 1;
+        s.focused = Side::Local;
+    }
+
+    /// Shows a dialog raised by a (possibly background) tab, bringing that tab to the front
+    /// so the dialog's outcome applies to it. Never replaces a dialog already on screen.
+    fn tab_dialog(&mut self, tab: TabId, dialog: Dialog) -> bool {
+        if self.dialog.is_some() {
+            return false;
+        }
+        if let Some(i) = self.tabs.iter().position(|t| t.id == tab) {
+            self.active = i;
+        }
+        self.dialog = Some(dialog);
+        true
     }
 
     // ---------------------------------------------------------------- events
@@ -362,23 +511,28 @@ impl TransferaApp {
     fn handle_event(&mut self, ev: AppEvent) {
         match ev {
             AppEvent::Connected {
+                tab,
                 session,
                 site,
                 conn,
                 home,
             } => {
-                if session != self.session {
-                    let c = conn.clone();
+                let Some(s) = self
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == tab && t.session == session)
+                else {
+                    // Cancelled, replaced or the tab was closed meanwhile.
                     self.bridge.spawn_detached(async move {
-                        let _ = c.disconnect().await;
+                        let _ = conn.disconnect().await;
                     });
                     return;
-                }
-                self.connecting = None;
-                self.remote.connecting = false;
-                self.remote.conn = Some(conn.clone());
-                self.remote.title = site.display_name();
-                self.remote.protocol = Some(site.protocol);
+                };
+                s.connecting = None;
+                s.remote.connecting = false;
+                s.remote.conn = Some(conn);
+                s.remote.title = site.display_name();
+                s.remote.protocol = Some(site.protocol);
                 let start = if site.initial_path.trim().is_empty()
                     || site.protocol == transfera_core::Protocol::WebDav
                 {
@@ -386,7 +540,8 @@ impl TransferaApp {
                 } else {
                     transfera_core::path::normalize(&site.initial_path)
                 };
-                self.remote.path = start;
+                s.remote.path = start;
+                s.focused = Side::Remote;
                 self.toasts.push(
                     ToastKind::Success,
                     t!("toast.connected", site = site.display_name()),
@@ -397,20 +552,24 @@ impl TransferaApp {
                 self.settings.history.retain(|h| h != &url);
                 self.settings.history.insert(0, url);
                 self.settings.history.truncate(10);
-                self.remote_site = Some(site);
-                self.focused = Side::Remote;
-                self.list(Side::Remote);
+                s.remote_site = Some(site);
+                self.list(tab, Side::Remote);
             }
             AppEvent::ConnectFailed {
+                tab,
                 session,
                 site,
                 error,
             } => {
-                if session != self.session {
+                let Some(s) = self
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == tab && t.session == session)
+                else {
                     return;
-                }
-                self.connecting = None;
-                self.remote.connecting = false;
+                };
+                s.connecting = None;
+                s.remote.connecting = false;
                 match error {
                     Error::UnknownHostKey {
                         host,
@@ -418,13 +577,21 @@ impl TransferaApp {
                         fingerprint,
                         key,
                     } => {
-                        self.dialog = Some(Dialog::HostKey {
-                            site,
-                            host,
-                            port,
-                            fingerprint,
-                            key,
-                        });
+                        let shown = self.tab_dialog(
+                            tab,
+                            Dialog::HostKey {
+                                site: site.clone(),
+                                host: host.clone(),
+                                port,
+                                fingerprint,
+                                key,
+                            },
+                        );
+                        if !shown {
+                            let msg = t!("hostkey.unknown_busy", host = host).to_string();
+                            self.transfers.log(Level::Error, msg.clone());
+                            self.toasts.push(ToastKind::Error, msg);
+                        }
                     }
                     Error::HostKeyMismatch {
                         host,
@@ -435,11 +602,14 @@ impl TransferaApp {
                             Level::Error,
                             t!("log.hostkey_mismatch", host = host.clone()),
                         );
-                        self.dialog = Some(Dialog::HostKeyMismatch {
-                            host,
-                            expected,
-                            actual,
-                        });
+                        self.tab_dialog(
+                            tab,
+                            Dialog::HostKeyMismatch {
+                                host,
+                                expected,
+                                actual,
+                            },
+                        );
                     }
                     other => {
                         let msg = other.to_string();
@@ -451,45 +621,58 @@ impl TransferaApp {
                     }
                 }
             }
-            AppEvent::Reconnected { session, result } => {
-                if session != self.session {
+            AppEvent::Reconnected {
+                tab,
+                session,
+                result,
+            } => {
+                let Some(s) = self
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == tab && t.session == session)
+                else {
                     if let Ok(conn) = result {
                         self.bridge.spawn_detached(async move {
                             let _ = conn.disconnect().await;
                         });
                     }
                     return;
-                }
-                self.reconnecting = false;
+                };
+                s.reconnecting = false;
                 match result {
                     Ok(conn) => {
-                        if let Some(old) = self.remote.conn.replace(conn) {
+                        if let Some(old) = s.remote.conn.replace(conn) {
                             self.bridge.spawn_detached(async move {
                                 let _ = old.disconnect().await;
                             });
                         }
-                        if let Some(site) = &self.remote_site {
+                        if let Some(site) = &s.remote_site {
                             self.transfers
                                 .log(Level::Success, t!("log.reconnected", site = site.url()));
                         }
-                        self.list(Side::Remote);
+                        self.list(tab, Side::Remote);
                     }
                     Err(e) => {
                         let msg = t!("pane.reconnect_failed", error = e.to_string()).to_string();
-                        self.remote.loading = false;
-                        self.remote.error = Some(msg.clone());
+                        s.remote.loading = false;
+                        s.remote.error = Some(msg.clone());
                         self.transfers.log(Level::Error, msg);
                     }
                 }
             }
             AppEvent::Listed {
+                tab,
                 side,
                 token,
                 path,
                 result,
             } => {
-                let auto_reconnected = self.auto_reconnected;
-                let pane = self.pane(side);
+                let active = self.active_id() == tab;
+                let Some(s) = self.tabs.iter_mut().find(|t| t.id == tab) else {
+                    return;
+                };
+                let auto_reconnected = s.auto_reconnected;
+                let pane = s.pane(side);
                 if token != pane.token {
                     return;
                 }
@@ -502,16 +685,18 @@ impl TransferaApp {
                         pane.entries = entries;
                         pane.error = None;
                         match side {
-                            Side::Local => self.settings.local_path = Some(path),
-                            Side::Remote => self.auto_reconnected = false,
+                            // Remember the folder of the tab on screen for the next start.
+                            Side::Local if active => self.settings.local_path = Some(path),
+                            Side::Local => {}
+                            Side::Remote => s.auto_reconnected = false,
                         }
                     }
                     // The connection died (timeout, server restart, network change…):
                     // reconnect once on our own and show the same folder again.
                     Err(e) if side == Side::Remote && e.is_transient() && !auto_reconnected => {
+                        s.auto_reconnected = true;
                         self.transfers.log(Level::Error, e.to_string());
-                        self.auto_reconnected = true;
-                        self.reconnect();
+                        self.reconnect(tab);
                     }
                     Err(e) => {
                         let e = e.to_string();
@@ -522,6 +707,7 @@ impl TransferaApp {
                 }
             }
             AppEvent::OpFinished {
+                tab,
                 side,
                 message,
                 error,
@@ -538,18 +724,21 @@ impl TransferaApp {
                     }
                 }
                 if lost {
-                    self.reconnect();
+                    self.reconnect(tab);
                 } else {
-                    self.list(side);
+                    self.list(tab, side);
                 }
             }
             AppEvent::Transfer(ev) => {
                 let idle = matches!(ev, transfera_core::transfer::TransferEvent::Idle);
                 self.transfers.apply(ev);
                 if idle {
-                    // Refresh both panes so new files show up.
-                    self.list(Side::Local);
-                    self.list(Side::Remote);
+                    // Refresh every tab's panes so new files show up.
+                    let ids: Vec<TabId> = self.tabs.iter().map(|t| t.id).collect();
+                    for id in ids {
+                        self.list(id, Side::Local);
+                        self.list(id, Side::Remote);
+                    }
                 }
             }
         }
@@ -558,10 +747,11 @@ impl TransferaApp {
     // --------------------------------------------------------------- actions
 
     fn enqueue(&mut self, from: Side, entries: Vec<Entry>) {
-        let Some(site) = self.remote_site.clone() else {
+        let s = &self.tabs[self.active];
+        let Some(site) = s.remote_site.clone() else {
             return;
         };
-        let Some(remote) = self.remote.conn.clone() else {
+        let Some(remote) = s.remote.conn.clone() else {
             return;
         };
         let count = entries.len();
@@ -569,14 +759,14 @@ impl TransferaApp {
             let req = match from {
                 Side::Local => TransferRequest {
                     direction: Direction::Upload,
-                    remote_path: remote.join(&self.remote.path, &e.name),
+                    remote_path: remote.join(&s.remote.path, &e.name),
                     local_path: PathBuf::from(&e.path),
                     is_dir: e.is_dir(),
                     size: e.size,
                 },
                 Side::Remote => TransferRequest {
                     direction: Direction::Download,
-                    local_path: Path::new(&self.local.path).join(sanitize_name(&e.name)),
+                    local_path: Path::new(&s.local.path).join(sanitize_name(&e.name)),
                     remote_path: e.path.clone(),
                     is_dir: e.is_dir(),
                     size: e.size,
@@ -621,16 +811,20 @@ impl TransferaApp {
         self.enqueue(Side::Local, entries);
     }
 
+    /// Handles an action of a pane of the tab on screen.
     fn pane_action(&mut self, ctx: &egui::Context, side: Side, action: PaneAction) {
+        let tab = self.active_id();
         match action {
-            PaneAction::Navigate(path) => self.navigate(side, path),
+            PaneAction::Navigate(path) => self.navigate(tab, side, path),
             // After an error the remote connection may be dead: open a new one.
-            PaneAction::Refresh if side == Side::Remote && self.remote.error.is_some() => {
-                self.reconnect();
+            PaneAction::Refresh
+                if side == Side::Remote && self.current().remote.error.is_some() =>
+            {
+                self.reconnect(tab);
             }
             PaneAction::Refresh => {
-                self.pane(side).error = None;
-                self.list(side);
+                self.current().pane(side).error = None;
+                self.list(tab, side);
             }
             PaneAction::Transfer(entries) => self.enqueue(side, entries),
             PaneAction::Dropped(rows) => self.enqueue(rows.from, rows.entries),
@@ -769,17 +963,20 @@ impl TransferaApp {
         }
     }
 
+    /// Runs a file operation on a pane of the tab on screen.
     fn run_op<F>(&mut self, side: Side, message: String, op: F)
     where
         F: FnOnce(Connection) -> futures::future::BoxFuture<'static, transfera_core::Result<()>>,
     {
-        let Some(conn) = self.pane(side).conn.clone() else {
+        let tab = self.active_id();
+        let Some(conn) = self.current().pane(side).conn.clone() else {
             return;
         };
         let fut = op(conn);
         self.bridge.spawn(async move {
             let error = fut.await.err();
             AppEvent::OpFinished {
+                tab,
                 side,
                 message,
                 error,
@@ -813,12 +1010,24 @@ impl TransferaApp {
                     Err(e) => self.toasts.push(ToastKind::Error, e.to_string()),
                 }
                 if connect {
-                    self.connect(site);
-                } else if let Some(current) = &mut self.remote_site
-                    && current.id == site.id
-                {
-                    current.name = site.name.clone();
-                    self.remote.title = site.display_name();
+                    // Reconnect the tab already showing this site with the new details.
+                    let tab = match self.tab_with_site(site.id) {
+                        Some(i) => {
+                            self.active = i;
+                            self.active_id()
+                        }
+                        None => self.tab_for_connection(),
+                    };
+                    self.connect(tab, site);
+                } else {
+                    for s in &mut self.tabs {
+                        if let Some(current) = &mut s.remote_site
+                            && current.id == site.id
+                        {
+                            current.name = site.name.clone();
+                            s.remote.title = site.display_name();
+                        }
+                    }
                 }
             }
             DialogOutcome::TrustHost {
@@ -832,17 +1041,19 @@ impl TransferaApp {
                     Ok(()) => {
                         self.transfers
                             .log(Level::Info, t!("log.hostkey_trusted", host = host));
-                        self.connect(site);
+                        // The dialog brought the tab that asked to the front.
+                        let tab = self.active_id();
+                        self.connect(tab, site);
                     }
                     Err(e) => self.toasts.push(ToastKind::Error, e.to_string()),
                 }
             }
             DialogOutcome::CreateFolder { side, name } => {
                 self.dialog = None;
-                let Some(conn) = self.pane(side).conn.clone() else {
+                let Some(conn) = self.current().pane(side).conn.clone() else {
                     return;
                 };
-                let path = conn.join(&self.pane(side).path, &name);
+                let path = conn.join(&self.current().pane(side).path, &name);
                 let msg = t!("log.folder_created", path = path.clone()).to_string();
                 self.run_op(side, msg, move |c| {
                     Box::pin(async move { c.mkdir(&path).await })
@@ -850,12 +1061,12 @@ impl TransferaApp {
             }
             DialogOutcome::Rename { side, entry, name } => {
                 self.dialog = None;
-                let Some(conn) = self.pane(side).conn.clone() else {
+                let Some(conn) = self.current().pane(side).conn.clone() else {
                     return;
                 };
                 let dir = conn
                     .parent(&entry.path)
-                    .unwrap_or_else(|| self.pane(side).path.clone());
+                    .unwrap_or_else(|| self.current().pane(side).path.clone());
                 let to = conn.join(&dir, &name);
                 let msg = t!("log.renamed", from = entry.name.clone(), to = name).to_string();
                 self.run_op(side, msg, move |c| {
@@ -873,7 +1084,7 @@ impl TransferaApp {
                     n = entries.len()
                 )
                 .to_string();
-                self.pane(side).selected.clear();
+                self.current().pane(side).selected.clear();
                 self.run_op(side, msg, move |c| {
                     Box::pin(async move {
                         for e in &entries {
@@ -902,10 +1113,12 @@ impl TransferaApp {
                         {
                             *c = name.clone();
                         }
-                        if let Some(site) = &mut self.remote_site
-                            && site.group == old
-                        {
-                            site.group = name;
+                        for s in &mut self.tabs {
+                            if let Some(site) = &mut s.remote_site
+                                && site.group == old
+                            {
+                                site.group = name.clone();
+                            }
                         }
                     }
                     None => {
@@ -945,7 +1158,10 @@ impl TransferaApp {
                 let language = self.settings.language.clone();
                 self.settings = Settings { language, ..s };
                 if refresh {
-                    self.list(Side::Local);
+                    let ids: Vec<TabId> = self.tabs.iter().map(|t| t.id).collect();
+                    for id in ids {
+                        self.list(id, Side::Local);
+                    }
                 }
                 self.toasts
                     .push(ToastKind::Success, t!("toast.settings_saved"));
@@ -955,7 +1171,11 @@ impl TransferaApp {
 
     fn sidebar_action(&mut self, action: SidebarAction) {
         match action {
-            SidebarAction::Connect(site) => self.connect(site),
+            SidebarAction::Connect(site) => self.open_site(site),
+            SidebarAction::ConnectNewTab(site) => {
+                let tab = self.new_tab();
+                self.connect(tab, site);
+            }
             SidebarAction::NewSite => self.open_new_site(),
             SidebarAction::NewSiteIn(group) => self.open_new_site_in(group),
             SidebarAction::Edit(site) => self.open_site_editor(site, false),
@@ -1046,10 +1266,10 @@ impl TransferaApp {
                 }
             }
             TransferAction::ResumeInterrupted => {
-                let current = self.remote_site.clone();
+                let open = self.open_sites();
                 let saved = &self.sites;
                 let n = self.bridge.transfers.resume_restorable(|site| {
-                    fill_password(site, current.as_ref(), saved);
+                    fill_password(site, &open, saved);
                 });
                 self.transfers.interrupted = 0;
                 self.toasts.push(
@@ -1073,16 +1293,24 @@ impl TransferaApp {
 
     /// Queues a failed job again; the engine remembers its site, connected or not.
     fn retry_job(&mut self, id: transfera_core::transfer::JobId) {
-        let current = self.remote_site.clone();
+        let open = self.open_sites();
         let saved = &self.sites;
         let retried = self.bridge.transfers.retry_with(id, |site| {
             if site.password.is_none() {
-                fill_password(site, current.as_ref(), saved);
+                fill_password(site, &open, saved);
             }
         });
         if retried.is_some() {
             self.transfers.jobs.remove(&id);
         }
+    }
+
+    /// Sites connected in any tab (with the password they were opened with).
+    fn open_sites(&self) -> Vec<Site> {
+        self.tabs
+            .iter()
+            .filter_map(|t| t.remote_site.clone())
+            .collect()
     }
 
     fn toggle_pause(&mut self) {
@@ -1114,7 +1342,7 @@ impl TransferaApp {
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
-        let title = match &self.remote_site {
+        let title = match &self.tabs[self.active].remote_site {
             Some(site) => format!("{} — Transfera", site.display_name()),
             None => "Transfera".to_owned(),
         };
@@ -1146,6 +1374,10 @@ impl TransferaApp {
             )
         };
 
+        let show_hidden = self.settings.show_hidden;
+        let modal_open = self.dialog.is_some();
+        let s = &mut self.tabs[self.active];
+
         // Focus follows the last click.
         if !single
             && let Some(pos) = ui.input(|i| {
@@ -1156,41 +1388,42 @@ impl TransferaApp {
             })
         {
             if left_rect.contains(pos) {
-                self.focused = Side::Local;
+                s.focused = Side::Local;
             } else if right_rect.contains(pos) {
-                self.focused = Side::Remote;
+                s.focused = Side::Remote;
             }
         }
 
-        let remote_connected = self.remote.is_connected();
-        let show_hidden = self.settings.show_hidden;
-        let modal_open = self.dialog.is_some();
-        let focused = self.focused;
+        let remote_connected = s.remote.is_connected();
+        let focused = s.focused;
 
         let mut local_actions = Vec::new();
         let mut remote_actions = Vec::new();
-        if !single || focused == Side::Local {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
-                local_actions = self.local.ui(
-                    ui,
-                    &p,
-                    remote_connected,
-                    show_hidden,
-                    focused == Side::Local && !modal_open,
-                );
-            });
-        }
-        if !single || focused == Side::Remote {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
-                remote_actions = self.remote.ui(
-                    ui,
-                    &p,
-                    true,
-                    show_hidden,
-                    focused == Side::Remote && !modal_open,
-                );
-            });
-        }
+        // Widget state (scroll offsets, column widths…) is kept per tab.
+        ui.push_id(("session", s.id), |ui| {
+            if !single || focused == Side::Local {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
+                    local_actions = s.local.ui(
+                        ui,
+                        &p,
+                        remote_connected,
+                        show_hidden,
+                        focused == Side::Local && !modal_open,
+                    );
+                });
+            }
+            if !single || focused == Side::Remote {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+                    remote_actions = s.remote.ui(
+                        ui,
+                        &p,
+                        true,
+                        show_hidden,
+                        focused == Side::Remote && !modal_open,
+                    );
+                });
+            }
+        });
         ui.allocate_rect(ui.available_rect_before_wrap(), egui::Sense::hover());
 
         let ctx = ui.ctx().clone();
@@ -1205,10 +1438,11 @@ impl TransferaApp {
     /// Segmented "This computer | Remote" switch used when only one pane fits.
     fn pane_switch(&mut self, ui: &mut Ui, rect: egui::Rect) {
         let p = self.palette;
+        let s = &mut self.tabs[self.active];
         ui.painter().rect_filled(rect, 10.0, p.surface_alt);
         let half = rect.width() / 2.0;
-        let remote_label = if self.remote_site.is_some() {
-            self.remote.title.clone()
+        let remote_label = if s.remote_site.is_some() {
+            s.remote.title.clone()
         } else {
             t!("pane.remote").to_string()
         };
@@ -1227,7 +1461,7 @@ impl TransferaApp {
             )
             .shrink(3.0);
             let resp = ui.interact(r, egui::Id::new(("pane-switch", i)), egui::Sense::click());
-            let active = self.focused == side;
+            let active = s.focused == side;
             if active {
                 ui.painter().rect_filled(r, 8.0, p.surface);
             } else if resp.hovered() {
@@ -1250,7 +1484,7 @@ impl TransferaApp {
             let galley = ui.painter().layout_job(job);
             let pos = r.center() - galley.size() / 2.0;
             ui.painter().with_clip_rect(r).galley(pos, galley, color);
-            if side == Side::Remote && self.remote.is_connected() {
+            if side == Side::Remote && s.remote.is_connected() {
                 ui.painter().circle_filled(
                     egui::pos2(r.right() - 12.0, r.center().y),
                     3.5,
@@ -1261,20 +1495,36 @@ impl TransferaApp {
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
-                self.focused = side;
+                s.focused = side;
             }
         }
     }
 }
 
-/// Completes a site loaded from the queue with a password: from the open session to the same
+/// Completes a site loaded from the queue with a password: from an open session to the same
 /// site if there is one, otherwise from the keychain for saved sites.
-fn fill_password(site: &mut Site, current: Option<&Site>, saved: &SiteStore) {
-    site.password = match current {
-        Some(c) if c.id == site.id => c.password.clone(),
+fn fill_password(site: &mut Site, open: &[Site], saved: &SiteStore) {
+    site.password = match open.iter().find(|c| c.id == site.id) {
+        Some(c) => c.password.clone(),
         _ if saved.get(site.id).is_some() => secrets::get_password(site.id),
         _ => site.password.take(),
     };
+}
+
+fn tab_info(s: &Session) -> TabInfo {
+    let state = if s.connecting.is_some() || s.reconnecting {
+        TabState::Connecting
+    } else if s.remote.is_connected() {
+        TabState::Connected
+    } else {
+        TabState::Idle
+    };
+    TabInfo {
+        label: s.label(),
+        color: s.site().map(|site| theme::avatar_color(site.color)),
+        state,
+        tooltip: s.site().map(|site| site.url()),
+    }
 }
 
 /// Narrowest comfortable width of a file pane.
@@ -1316,7 +1566,11 @@ impl eframe::App for TransferaApp {
             tray.update(&tooltip, paused);
         }
         // Keep progress (and the hidden window's logic) ticking while transfers run.
-        if self.bridge.transfers.pending() > 0 || self.connecting.is_some() || self.reconnecting {
+        let busy = self
+            .tabs
+            .iter()
+            .any(|t| t.connecting.is_some() || t.reconnecting);
+        if self.bridge.transfers.pending() > 0 || busy {
             ctx.request_repaint_after(std::time::Duration::from_millis(if self.hidden {
                 1000
             } else {
@@ -1328,12 +1582,18 @@ impl eframe::App for TransferaApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.resolve_palette(&ctx);
+        self.tab_shortcuts(&ctx);
         self.update_title(&ctx);
         let p = self.palette;
 
         // Sidebar (an icon rail on narrow windows).
         let compact = ctx.content_rect().width() < sidebar::COMPACT_BELOW;
         let groups = self.sites.group_names();
+        let connected: Vec<uuid::Uuid> = self
+            .tabs
+            .iter()
+            .filter_map(|t| t.remote_site.as_ref().map(|s| s.id))
+            .collect();
         let sidebar_actions = egui::Panel::left("sidebar")
             .exact_size(if compact {
                 sidebar::COMPACT_WIDTH
@@ -1356,7 +1616,7 @@ impl eframe::App for TransferaApp {
                         sites: &self.sites.sites,
                         groups: &groups,
                         collapsed: &self.settings.collapsed_groups,
-                        connected: self.remote_site.as_ref().map(|s| s.id),
+                        connected: &connected,
                         theme_mode: self.settings.theme,
                         language: &self.settings.language,
                     },
@@ -1368,8 +1628,26 @@ impl eframe::App for TransferaApp {
             self.sidebar_action(a);
         }
 
-        // Top bar.
-        let saved = self
+        // Session tabs, then the connect bar of the tab on screen.
+        let infos: Vec<TabInfo> = self.tabs.iter().map(tab_info).collect();
+        let tab_actions = egui::Panel::top("tabs")
+            .show_separator_line(false)
+            .frame(Frame::new().fill(p.bg).inner_margin(Margin {
+                left: 14,
+                right: 14,
+                top: 10,
+                bottom: 0,
+            }))
+            .show(ui, |ui| tabs::ui(ui, &p, &infos, self.active))
+            .inner;
+        if self.dialog.is_none() {
+            for a in tab_actions {
+                self.tab_action(a);
+            }
+        }
+
+        let s = &self.tabs[self.active];
+        let saved = s
             .remote_site
             .as_ref()
             .is_some_and(|s| self.sites.get(s.id).is_some());
@@ -1378,7 +1656,7 @@ impl eframe::App for TransferaApp {
             .frame(Frame::new().fill(p.bg).inner_margin(Margin {
                 left: 14,
                 right: 14,
-                top: 14,
+                top: 10,
                 bottom: 10,
             }))
             .show(ui, |ui| {
@@ -1386,8 +1664,8 @@ impl eframe::App for TransferaApp {
                     ui,
                     &p,
                     Status {
-                        site: self.remote_site.as_ref(),
-                        connecting: self.connecting.as_ref(),
+                        site: s.remote_site.as_ref(),
+                        connecting: s.connecting.as_ref(),
                         saved,
                     },
                 )
@@ -1398,13 +1676,15 @@ impl eframe::App for TransferaApp {
                 ConnectAction::Connect(site) => {
                     self.connect_bar.protocol = site.protocol;
                     self.connect_bar.port = site.port.to_string();
-                    self.connect(site);
+                    let tab = self.tab_for_connection();
+                    self.connect(tab, site);
                 }
-                ConnectAction::Disconnect => self.disconnect(),
+                ConnectAction::Disconnect => self.disconnect(self.active_id()),
                 ConnectAction::Cancel => {
-                    self.session += 1;
-                    self.connecting = None;
-                    self.remote.connecting = false;
+                    let s = self.current();
+                    s.session += 1;
+                    s.connecting = None;
+                    s.remote.connecting = false;
                 }
                 ConnectAction::SaveSite(site) => self.open_site_editor(site, true),
             }

@@ -76,6 +76,7 @@ hostkey:
   mismatch_body: Il server ha presentato una chiave diversa da quella approvata in precedenza. Qualcuno potrebbe intercettare la connessione. Se il server è stato reinstallato, rimuovi la sua voce dal file known_hosts di Transfera e riconnettiti.
   expected: Chiave approvata
   actual: Chiave presentata
+  unknown_busy: "%{host} ha presentato una chiave sconosciuta: chiudi la finestra aperta e riconnettiti per verificarla."
 
 log:
   welcome: Benvenuto in Transfera. Scegli un sito o usa la connessione rapida per iniziare.
@@ -169,6 +170,7 @@ sidebar:
   delete_group: Elimina gruppo
   move_to: Sposta nel gruppo
   no_group: Nessun gruppo
+  open_new_tab: Apri in una nuova scheda
 
 site:
   new_title: Nuovo sito
@@ -200,6 +202,14 @@ site:
   no_advanced: Nessuna opzione avanzata per questo protocollo.
   save_connect: Salva e connetti
   pick_group: Scegli un gruppo esistente
+
+tabs:
+  new_tab: Nuova scheda
+  new_shortcut: Nuova scheda (Ctrl+T)
+  close: Chiudi scheda
+  close_shortcut: Chiudi scheda (Ctrl+W)
+  close_others: Chiudi le altre schede
+  duplicate: Duplica scheda
 
 toast:
   connected: "Connesso a %{site}"

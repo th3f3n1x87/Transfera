@@ -4,7 +4,8 @@
 
 ```
 ┌────────────┬─────────────────────────────────────────────────────────────────────┐
-│ Transfera  │ [SFTP▾] host · port · user · password   [Connect]     ● Site  [⏏]   │  ← quick connect / status
+│ Transfera  │ [● Prod  ×] [● NAS] [+]                                             │  ← session tabs
+│            │ [SFTP▾] host · port · user · password   [Connect]     ● Site  [⏏]   │  ← quick connect / status
 │ + New site ├──────────────────────────────────┬──────────────────────────────────┤
 │            │ 🖥 This computer   filter ← → ↑ ⟳ │ ☁ Remote          filter ← → ↑ ⟳ │
 │ SITES      │ C: › Users › me             ✎    │ / › var › www              ✎     │  ← breadcrumbs
@@ -53,8 +54,22 @@ Click **New site** (or right-click a site → *Edit*). Fields depend on the prot
 in your OS keychain. If you disable it, nothing is stored: open the site (*Edit*), type the
 password and use **Save & connect** each time.
 
-Click a site in the sidebar to connect. Right-click for *Connect / Edit / Duplicate /
-Move to group / Delete*.
+Click a site in the sidebar to connect. Right-click for *Connect / Open in new tab / Edit /
+Duplicate / Move to group / Delete*.
+
+### Tabs: several servers at once
+
+Every tab is an independent session with its own local and remote pane, folders and history, so
+you can keep several servers open side by side and switch between them.
+
+- Clicking a site (or quick-connecting, or opening a link) uses the current tab when it is empty,
+  otherwise it opens a **new tab**. Clicking a site that is already open switches to its tab.
+- Right-click a site → *Open in new tab* opens a second session to the same server.
+- **+** or **Ctrl+T** opens an empty tab; **Ctrl+Tab** / **Ctrl+Shift+Tab** cycle through tabs.
+- **×**, a middle-click or **Ctrl+W** closes a tab and its connection. Right-click a tab for
+  *Duplicate tab* (same server, same folder) and *Close other tabs*.
+- The transfer queue is shared: transfers keep running when you switch or close the tab that
+  started them.
 
 ### Groups
 

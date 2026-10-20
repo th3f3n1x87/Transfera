@@ -76,6 +76,7 @@ hostkey:
   mismatch_body: The server presented a different key than the one you trusted before. This may mean someone is intercepting the connection. If the server was legitimately reinstalled, remove its entry from Transfera's known_hosts file and connect again.
   expected: Trusted key
   actual: Presented key
+  unknown_busy: "%{host} presented an unknown host key: close the open dialog and connect again to verify it."
 
 log:
   welcome: Welcome to Transfera. Pick a site or use quick connect to get started.
@@ -169,6 +170,7 @@ sidebar:
   delete_group: Delete group
   move_to: Move to group
   no_group: No group
+  open_new_tab: Open in new tab
 
 site:
   new_title: New site
@@ -200,6 +202,14 @@ site:
   no_advanced: No advanced options for this protocol.
   save_connect: Save & connect
   pick_group: Choose an existing group
+
+tabs:
+  new_tab: New tab
+  new_shortcut: New tab (Ctrl+T)
+  close: Close tab
+  close_shortcut: Close tab (Ctrl+W)
+  close_others: Close other tabs
+  duplicate: Duplicate tab
 
 toast:
   connected: "Connected to %{site}"

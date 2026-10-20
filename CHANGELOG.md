@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Session tabs**: connect to several servers at once, each in its own tab with independent local
+  and remote panes. New connections reuse an empty tab or open a new one; *Open in new tab* in a
+  site's menu, *Duplicate tab* / *Close other tabs* on a tab, shortcuts **Ctrl+T**, **Ctrl+W**,
+  **Ctrl+Tab** / **Ctrl+Shift+Tab**. The transfer queue stays shared across tabs.
+
 ## [0.2.0] - 2026-10-20
 
 ### Added

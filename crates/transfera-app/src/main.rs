@@ -11,6 +11,7 @@ mod format;
 mod icon;
 mod instance;
 mod protocols;
+mod session;
 mod settings;
 mod theme;
 mod tray;
