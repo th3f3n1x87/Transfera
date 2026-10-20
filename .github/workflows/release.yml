@@ -26,15 +26,19 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive: zip
+            installers: nsis
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
+            installers: deb,appimage
           - os: macos-latest
             target: aarch64-apple-darwin
             archive: tar.gz
+            installers: app,dmg
           - os: macos-latest
             target: x86_64-apple-darwin
             archive: tar.gz
+            installers: app,dmg
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -94,10 +98,40 @@ jobs:
           esac
           ls -la dist
 
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked
+
+      - name: Build installers
+        shell: bash
+        env:
+          # linuxdeploy is itself an AppImage; runners have no FUSE.
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            # macOS delivers links as Apple Events, not on the command line: don't claim
+            # sftp:// & co. there until Transfera can receive them.
+            python3 - <<'EOF'
+          import re, pathlib
+          p = pathlib.Path("crates/transfera-app/Cargo.toml")
+          s = p.read_text()
+          s = re.sub(r"\[\[package\.metadata\.packager\.deep-link-protocols\]\]\nschemes = \[[^\]]*\]\n", "", s)
+          p.write_text(s)
+          EOF
+          fi
+          cargo packager --release -p transfera-app --target ${{ matrix.target }} \
+            --formats ${{ matrix.installers }}
+          mkdir -p installers
+          find target/packages -maxdepth 1 -type f \
+            \( -name '*.exe' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' \) \
+            -exec cp {} installers/ \;
+          ls -la installers
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: dist/*.${{ matrix.archive }}
+          path: |
+            dist/*.${{ matrix.archive }}
+            installers/*
           if-no-files-found: error
 
   publish:

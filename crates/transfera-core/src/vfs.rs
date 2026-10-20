@@ -91,6 +91,40 @@ pub trait RemoteFs: Send + Sync {
     /// Streams `source` (of `size` bytes) into a new file at `path`, replacing it.
     async fn upload(&self, path: &str, source: Source<'_>, size: u64) -> Result<u64>;
 
+    /// Whether [`RemoteFs::download_from`] can start at a non-zero offset.
+    fn can_resume_download(&self) -> bool {
+        false
+    }
+
+    /// Whether [`RemoteFs::upload_from`] can append to a partially uploaded file.
+    fn can_resume_upload(&self) -> bool {
+        false
+    }
+
+    /// Streams the file at `path` from byte `offset` onwards into `sink`, returning the number
+    /// of bytes written (the skipped prefix is not counted).
+    async fn download_from(&self, path: &str, offset: u64, sink: Sink<'_>) -> Result<u64> {
+        if offset == 0 {
+            return self.download(path, sink).await;
+        }
+        Err(crate::Error::Unsupported("resuming downloads".into()))
+    }
+
+    /// Writes `source` into `path` starting at byte `offset`, keeping the first `offset` bytes
+    /// already on the server. `size` is the total size of the finished file.
+    async fn upload_from(
+        &self,
+        path: &str,
+        offset: u64,
+        source: Source<'_>,
+        size: u64,
+    ) -> Result<u64> {
+        if offset == 0 {
+            return self.upload(path, source, size).await;
+        }
+        Err(crate::Error::Unsupported("resuming uploads".into()))
+    }
+
     /// Gracefully closes the connection. Further calls may fail.
     async fn disconnect(&self) -> Result<()> {
         Ok(())

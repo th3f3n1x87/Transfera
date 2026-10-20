@@ -29,6 +29,8 @@ fn map_err(e: S3Error) -> Error {
                 }
             }
             404 => Error::NotFound(body.clone()),
+            // InternalError / SlowDown: S3 asks clients to retry.
+            500 | 502 | 503 | 504 => Error::Connection(format!("HTTP {code}: {body}")),
             _ => Error::Protocol(format!("HTTP {code}: {body}")),
         },
         S3Error::Credentials(c) => Error::Auth(c.to_string()),
@@ -246,6 +248,27 @@ impl RemoteFs for S3Fs {
         let code = self
             .bucket
             .get_object_to_writer(key_of(p), &mut counter)
+            .await
+            .map_err(map_err)?;
+        if code >= 300 {
+            return Err(Error::Protocol(format!("GET {p}: HTTP {code}")));
+        }
+        counter.inner.flush().await?;
+        Ok(counter.n)
+    }
+
+    fn can_resume_download(&self) -> bool {
+        true
+    }
+
+    async fn download_from(&self, p: &str, offset: u64, sink: Sink<'_>) -> Result<u64> {
+        if offset == 0 {
+            return self.download(p, sink).await;
+        }
+        let mut counter = CountingWriter { inner: sink, n: 0 };
+        let code = self
+            .bucket
+            .get_object_range_to_writer(key_of(p), offset, None, &mut counter)
             .await
             .map_err(map_err)?;
         if code >= 300 {

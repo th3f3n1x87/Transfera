@@ -9,8 +9,11 @@ mod app;
 mod bridge;
 mod format;
 mod icon;
+mod instance;
+mod protocols;
 mod settings;
 mod theme;
+mod tray;
 mod ui;
 
 fn main() -> eframe::Result {
@@ -21,19 +24,34 @@ fn main() -> eframe::Result {
         )
         .init();
 
+    let launch = protocols::Launch::from_args(std::env::args().skip(1));
+    let request = match &launch.url {
+        Some(url) => instance::Request::Open(url.clone()),
+        None => instance::Request::Show,
+    };
+    // A second launch (e.g. an sftp:// link) is handed to the running instance.
+    let instance = match instance::acquire(&transfera_core::config::config_dir(), &request) {
+        instance::Startup::Primary(listener) => listener,
+        instance::Startup::Forwarded => return Ok(()),
+    };
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Transfera")
             .with_app_id("transfera")
             .with_inner_size([1320.0, 840.0])
-            .with_min_inner_size([980.0, 620.0])
+            .with_min_inner_size([720.0, 520.0])
+            .with_visible(!launch.hidden)
             .with_icon(icon::icon_data()),
         persist_window: true,
+        // With an explicit config dir (portable installs, tests) the UI state lives there too.
+        persistence_path: std::env::var_os(transfera_core::config::CONFIG_DIR_ENV)
+            .map(|dir| std::path::PathBuf::from(dir).join("ui.ron")),
         ..Default::default()
     };
     eframe::run_native(
         "Transfera",
         options,
-        Box::new(|cc| Ok(Box::new(app::TransferaApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(app::TransferaApp::new(cc, launch, instance)))),
     )
 }

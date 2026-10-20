@@ -52,6 +52,10 @@ fn http_err(status: StatusCode, what: &str) -> Error {
         StatusCode::METHOD_NOT_ALLOWED if what.starts_with("MKCOL") => {
             Error::AlreadyExists(what.to_owned())
         }
+        // Gateway / overload errors are usually temporary.
+        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT => {
+            Error::Connection(format!("{what}: HTTP {status}"))
+        }
         s => Error::Protocol(format!("{what}: HTTP {s}")),
     }
 }
@@ -297,14 +301,40 @@ impl RemoteFs for WebDavFs {
     }
 
     async fn download(&self, p: &str, sink: Sink<'_>) -> Result<u64> {
-        let resp = self.request(Method::GET, p).send().await.map_err(net_err)?;
+        self.download_from(p, 0, sink).await
+    }
+
+    fn can_resume_download(&self) -> bool {
+        true
+    }
+
+    async fn download_from(&self, p: &str, offset: u64, sink: Sink<'_>) -> Result<u64> {
+        let mut rb = self.request(Method::GET, p);
+        if offset > 0 {
+            rb = rb.header("Range", format!("bytes={offset}-"));
+        }
+        let resp = rb.send().await.map_err(net_err)?;
         if !resp.status().is_success() {
             return Err(http_err(resp.status(), &format!("GET {p}")));
         }
+        // A server ignoring `Range` answers 200 with the whole body: drop the prefix ourselves.
+        let mut skip = if resp.status() == StatusCode::PARTIAL_CONTENT {
+            0
+        } else {
+            offset
+        };
         let mut stream = resp.bytes_stream();
         let mut n = 0u64;
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(net_err)?;
+            let mut chunk = chunk.map_err(net_err)?;
+            if skip > 0 {
+                let drop = skip.min(chunk.len() as u64);
+                skip -= drop;
+                chunk = chunk.slice(drop as usize..);
+                if chunk.is_empty() {
+                    continue;
+                }
+            }
             sink.write_all(&chunk).await?;
             n += chunk.len() as u64;
         }

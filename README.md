@@ -4,7 +4,7 @@
 
 **A fast, modern and good-looking file transfer client — written in Rust.**
 
-FTP · FTPS · SFTP · WebDAV · S3-compatible storage
+SFTP · SCP · FTP · FTPS · WebDAV · S3-compatible storage
 
 [![CI](https://github.com/th3f3n1x87/transfera/actions/workflows/ci.yml/badge.svg)](https://github.com/th3f3n1x87/transfera/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/th3f3n1x87/transfera?sort=semver)](https://github.com/th3f3n1x87/transfera/releases)
@@ -22,10 +22,19 @@ two-pane workflow and wraps it in a clean, calm interface that gets out of your 
 
 - 🎨 **Designed, not just themed** — custom design system with Inter typography, Phosphor icons,
   rounded cards, generous spacing and carefully tuned **light and dark** palettes that follow your OS.
-- 🔌 **Five protocols, one workflow** — FTP, FTPS (explicit & implicit), SFTP, WebDAV (Nextcloud,
-  ownCloud, NAS…) and any S3-compatible store (AWS, MinIO, Backblaze B2, Wasabi, Cloudflare R2).
+- 🔌 **Six protocols, one workflow** — SFTP, SCP, FTP, FTPS (explicit & implicit), WebDAV
+  (Nextcloud, ownCloud, NAS…) and any S3-compatible store (AWS, MinIO, Backblaze B2, Wasabi,
+  Cloudflare R2).
 - ⚡ **Parallel transfer queue** — concurrent jobs, live progress, speed and ETA, pause/resume,
-  cancel, automatic retries and recursive folder transfers.
+  cancel and recursive folder transfers.
+- 🔁 **Never start over** — configurable automatic retries, transfers that **resume from where they
+  stopped** after a network drop, and a queue that survives closing the app.
+- 🗂️ **Organised sites** — groups you can create, rename, collapse and drag sites into; import and
+  export your sites to move them to another computer.
+- 🧲 **Runs in the background** — keep Transfera in the system tray while transfers finish, and open
+  `sftp://`, `scp://`, `ftp://` links directly in it.
+- 📐 **Adapts to any window size** — from a full-screen two-pane layout down to a compact single
+  pane with an icon sidebar.
 - 🖱️ **Drag & drop everywhere** — between panes, or straight from Explorer/Finder/your file manager.
 - 🔐 **Secure by default** — passwords live in the OS keychain (never in config files), SSH host
   keys are verified trust-on-first-use, TLS everywhere through `rustls`.
@@ -40,15 +49,15 @@ two-pane workflow and wraps it in a clean, calm interface that gets out of your 
 
 ## Install
 
-Download the archive for your platform from the
+Download the installer (or the portable archive) for your platform from the
 [latest release](https://github.com/th3f3n1x87/transfera/releases/latest):
 
-| Platform | Archive | Notes |
-| --- | --- | --- |
-| Windows 10/11 (x64) | `transfera-vX.Y.Z-x86_64-pc-windows-msvc.zip` | Unzip and run `transfera.exe`. SmartScreen may warn because the binary is not code-signed yet. |
-| macOS (Apple Silicon) | `transfera-vX.Y.Z-aarch64-apple-darwin.tar.gz` | Contains `Transfera.app`. First launch: right-click → *Open* (not notarised yet). |
-| macOS (Intel) | `transfera-vX.Y.Z-x86_64-apple-darwin.tar.gz` | Same as above. |
-| Linux (x64, glibc ≥ 2.35) | `transfera-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` | Run `./transfera`. A `.desktop` file is included. |
+| Platform | Installer | Portable | Notes |
+| --- | --- | --- | --- |
+| Windows 10/11 (x64) | `transfera_X.Y.Z_x64-setup.exe` | `transfera-vX.Y.Z-x86_64-pc-windows-msvc.zip` | Per-user install, no administrator rights; registers `sftp://`, `scp://`, `ftp://`, `ftps://` links. SmartScreen may warn because the binary is not code-signed yet. |
+| macOS (Apple Silicon) | `.dmg` (aarch64) | `transfera-vX.Y.Z-aarch64-apple-darwin.tar.gz` | First launch: right-click → *Open* (not notarised yet). |
+| macOS (Intel) | `.dmg` (x64) | `transfera-vX.Y.Z-x86_64-apple-darwin.tar.gz` | Same as above. |
+| Linux (x64, glibc ≥ 2.35) | `.deb`, `.AppImage` | `transfera-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` | The `.deb` registers the link handlers; the tray icon needs a StatusNotifier host (KDE, or GNOME with the AppIndicator extension). |
 
 Verify downloads with the `SHA256SUMS` file attached to each release.
 
@@ -84,8 +93,10 @@ cargo run -p transfera-core --example test_servers
 
 | Action | How |
 | --- | --- |
-| Connect quickly | Type `sftp://user@host:22/path` (or pick a protocol and fill the fields) in the top bar and press **Enter**. |
+| Connect quickly | Type `sftp://user@host:22/path` (or pick a protocol and fill the fields) in the top bar and press **Enter**. Links like `scp://user@host` clicked in other apps open in Transfera too. |
 | Save a site | **New site** in the sidebar, or the 💾 button next to the connection chip after a quick connect. |
+| Organise sites | Sidebar **⋯** → *New group*; drag sites onto groups or right-click → *Move to group*. Import/export from the same menu. |
+| Resume | Interrupted transfers retry and continue by themselves; after a restart click **Resume** in the queue banner. |
 | Transfer | Double-click a file, drag it to the other pane, use the **Upload/Download** button or the context menu. |
 | Navigate | Double-click folders, click breadcrumbs, or click the pencil to type a path. |
 | Filter | Type in the *Filter* box of each pane. |
@@ -103,9 +114,12 @@ See the full [User Guide](docs/USER_GUIDE.md).
 | Saved sites | `sites.toml` in the config dir: `%APPDATA%\transfera` (Windows), `~/Library/Application Support/transfera` (macOS), `~/.config/transfera` (Linux) |
 | Trusted SSH host keys | `known_hosts` in the same folder |
 | Passwords / secret keys | OS keychain (Windows Credential Manager, macOS Keychain, Secret Service) — service name `transfera` |
+| Unfinished transfer queue | `queue.toml` in the config dir (removed when the queue is empty) |
+| Partial downloads | `<file>.transfera-part` (+ `.meta`) next to the destination until the download completes |
 | UI preferences | eframe storage (`app.ron`) in the platform data dir |
 
-Set `TRANSFERA_CONFIG_DIR` to use a different (e.g. portable) configuration folder.
+Set `TRANSFERA_CONFIG_DIR` to use a different (e.g. portable) configuration folder; the UI
+preferences then go there too (`ui.ron`).
 
 ## Project layout
 
@@ -113,7 +127,7 @@ Set `TRANSFERA_CONFIG_DIR` to use a different (e.g. portable) configuration fold
 crates/transfera-core   protocol engine: RemoteFs trait, backends, transfer queue, sites, secrets
 crates/transfera-app    egui desktop application (the `transfera` binary)
 docs/                   architecture, user guide, release process, handoff notes
-packaging/              macOS Info.plist and Linux .desktop file used by the release workflow
+packaging/              icons, macOS Info.plist and Linux .desktop file used by the release workflow
 ```
 
 Read [ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and

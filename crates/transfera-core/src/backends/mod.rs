@@ -9,8 +9,12 @@ pub mod ftp;
 pub mod local;
 #[cfg(feature = "s3")]
 pub mod s3;
+#[cfg(feature = "scp")]
+pub mod scp;
 #[cfg(feature = "sftp")]
 pub mod sftp;
+#[cfg(any(feature = "sftp", feature = "scp"))]
+pub mod ssh;
 #[cfg(feature = "webdav")]
 pub mod webdav;
 
@@ -22,7 +26,7 @@ pub type Connection = Arc<dyn RemoteFs>;
 
 /// Opens a connection described by `site`.
 ///
-/// For SFTP the host key is checked against [`crate::known_hosts`]; an unknown key yields
+/// For SFTP/SCP the host key is checked against [`crate::known_hosts`]; an unknown key yields
 /// [`Error::UnknownHostKey`] so the UI can ask the user before retrying.
 pub async fn connect(site: &Site) -> Result<Connection> {
     site.validate()?;
@@ -32,6 +36,8 @@ pub async fn connect(site: &Site) -> Result<Connection> {
         Protocol::Ftp | Protocol::Ftps => Arc::new(ftp::FtpFs::connect(site).await?),
         #[cfg(feature = "sftp")]
         Protocol::Sftp => Arc::new(sftp::SftpFs::connect(site).await?),
+        #[cfg(feature = "scp")]
+        Protocol::Scp => Arc::new(scp::ScpFs::connect(site).await?),
         #[cfg(feature = "webdav")]
         Protocol::WebDav => Arc::new(webdav::WebDavFs::connect(site).await?),
         #[cfg(feature = "s3")]

@@ -186,6 +186,32 @@ pub async fn conformance(fs: &dyn RemoteFs, root: &str) {
     let missing = fs.stat(&fs.join(&base, "nope.txt")).await;
     assert!(missing.is_err());
 
+    // Resumable transfers: ranged download and append-style upload.
+    if fs.can_resume_download() {
+        let mut tail = Vec::new();
+        let n = fs
+            .download_from(&renamed, 100_000, &mut tail)
+            .await
+            .expect("download_from");
+        assert_eq!(n as usize, payload.len() - 100_000);
+        assert_eq!(tail, payload[100_000..]);
+    }
+    if fs.can_resume_upload() {
+        let partial = fs.join(&base, "partial.bin");
+        let mut head: &[u8] = &payload[..120_000];
+        fs.upload(&partial, &mut head, 120_000)
+            .await
+            .expect("upload head");
+        let mut rest: &[u8] = &payload[120_000..];
+        fs.upload_from(&partial, 120_000, &mut rest, payload.len() as u64)
+            .await
+            .expect("upload_from");
+        assert_eq!(fs.stat(&partial).await.unwrap().size, payload.len() as u64);
+        let mut whole = Vec::new();
+        fs.download(&partial, &mut whole).await.unwrap();
+        assert!(whole == payload, "resumed upload differs");
+    }
+
     let base_entry = fs.stat(&base).await.expect("stat base");
     vfs::remove_recursive(fs, &base_entry)
         .await

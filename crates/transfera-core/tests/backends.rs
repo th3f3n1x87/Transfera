@@ -5,6 +5,7 @@
 //! (CI provides them through service containers):
 //!
 //! * `TRANSFERA_TEST_SFTP=user:password@host:port`
+//! * `TRANSFERA_TEST_SCP=user:password@host:port` (needs a shell account with `scp`)
 //! * `TRANSFERA_TEST_S3=access:secret@host:port/bucket`
 
 mod common;
@@ -114,40 +115,58 @@ fn parse_env(var: &str) -> Option<(String, String, String, u16, String)> {
     ))
 }
 
-#[tokio::test]
-async fn sftp_conformance() {
-    let Some((user, pass, host, port, extra)) = parse_env("TRANSFERA_TEST_SFTP") else {
-        eprintln!("TRANSFERA_TEST_SFTP not set; skipping");
+/// Connects to the SSH test server described by `var`, trusting its host key on first use.
+async fn ssh_suite(protocol: Protocol, var: &str) {
+    let Some((user, pass, host, port, extra)) = parse_env(var) else {
+        eprintln!("{var} not set; skipping");
         return;
     };
-    let cfg = tempfile::tempdir().unwrap();
-    // SAFETY: tests in this binary that touch the config dir all set the same value.
+    // One config dir (and so one known_hosts) for every SSH test in this binary.
+    static CONFIG: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let cfg = CONFIG.get_or_init(|| tempfile::tempdir().unwrap());
+    // SAFETY: every test touching the variable sets the same value.
     unsafe { std::env::set_var(transfera_core::config::CONFIG_DIR_ENV, cfg.path()) };
 
-    let mut site = Site::new(Protocol::Sftp, host);
+    let mut site = Site::new(protocol, host);
     site.port = port;
     site.username = user;
     site.password = Some(pass);
 
     // First contact: unknown host key must be reported, then trusted.
-    let err = backends::connect(&site).await.err().expect("unknown key");
-    let transfera_core::Error::UnknownHostKey {
-        host, port, key, ..
-    } = err
-    else {
-        panic!("expected UnknownHostKey, got {err:?}");
+    let conn = match backends::connect(&site).await {
+        Err(transfera_core::Error::UnknownHostKey {
+            host, port, key, ..
+        }) => {
+            let mut kh = transfera_core::known_hosts::KnownHosts::load_default().unwrap();
+            kh.add(&host, port, &key).unwrap();
+            backends::connect(&site).await.expect("connect")
+        }
+        // The other SSH test may have trusted the key already.
+        Ok(conn) => conn,
+        Err(e) => panic!("expected UnknownHostKey, got {e:?}"),
     };
-    let mut kh = transfera_core::known_hosts::KnownHosts::load_default().unwrap();
-    kh.add(&host, port, &key).unwrap();
-
-    let conn = backends::connect(&site).await.expect("sftp connect");
-    let root = if extra.is_empty() {
+    assert_eq!(conn.protocol(), protocol);
+    let base = if extra.is_empty() {
         conn.home().await.unwrap()
     } else {
         format!("/{extra}")
     };
+    // SFTP and SCP may share one server: give each its own folder.
+    let root = conn.join(&base, &format!("suite-{}", protocol.scheme()));
+    let _ = conn.mkdir(&root).await;
     common::conformance(conn.as_ref(), &root).await;
     common::queue_roundtrip(site, &root, &conn).await;
+    conn.remove_dir(&root).await.unwrap();
+}
+
+#[tokio::test]
+async fn sftp_conformance() {
+    ssh_suite(Protocol::Sftp, "TRANSFERA_TEST_SFTP").await;
+}
+
+#[tokio::test]
+async fn scp_conformance() {
+    ssh_suite(Protocol::Scp, "TRANSFERA_TEST_SCP").await;
 }
 
 fn s3_site(access: &str, secret: &str, host: &str, port: u16, bucket: &str) -> Site {

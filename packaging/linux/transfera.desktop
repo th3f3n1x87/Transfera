@@ -2,9 +2,10 @@
 Type=Application
 Name=Transfera
 GenericName=File Transfer Client
-Comment=Transfer files over FTP, FTPS, SFTP, WebDAV and S3
-Exec=transfera
+Comment=Transfer files over SFTP, SCP, FTP, FTPS, WebDAV and S3
+Exec=transfera %u
 Icon=transfera
 Terminal=false
 Categories=Network;FileTransfer;
-Keywords=ftp;sftp;webdav;s3;transfer;
+Keywords=ftp;sftp;scp;webdav;s3;transfer;
+MimeType=x-scheme-handler/sftp;x-scheme-handler/scp;x-scheme-handler/ftp;x-scheme-handler/ftps;

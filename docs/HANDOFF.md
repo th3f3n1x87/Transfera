@@ -6,7 +6,7 @@
 ## 1. What Transfera is
 
 A cross-platform (Windows / macOS / Linux) desktop file-transfer client written in Rust with an
-egui interface. It speaks **FTP, FTPS, SFTP, WebDAV and S3** through a single `RemoteFs`
+egui interface. It speaks **SFTP, SCP, FTP, FTPS, WebDAV and S3** through a single `RemoteFs`
 abstraction and focuses on a modern, polished UI (explicit product goal: *not* FileZilla-like).
 
 - Repository: <https://github.com/th3f3n1x87/transfera> (private at the time of writing)
@@ -20,19 +20,25 @@ abstraction and focuses on a modern, polished UI (explicit product goal: *not* F
 | Local browsing | ✅ Done | Native paths, Windows drive letters via path editor. |
 | FTP | ✅ Done, tested in CI | Passive (+NAT workaround) / active, MLSD + LIST (Unix & DOS) parsing. |
 | FTPS | ✅ Done | Explicit and implicit; *accept invalid certs* per site. Not covered by automated tests (no TLS test server) — manual test recommended. |
-| SFTP | ✅ Done, tested in CI (container) | Password & private key (+passphrase). TOFU host keys. |
+| SFTP | ✅ Done, tested in CI (container) | Password & private key (+passphrase). TOFU host keys. Resume both ways. |
+| SCP | ✅ Done, tested in CI (container) | SCP protocol for transfers, shell commands for browsing; needs a shell account. Resume via `tail -c` / `cat >>`. |
 | WebDAV | ✅ Done, tested in CI | Basic auth only. |
 | S3 | ✅ Done, tested in CI (embedded s3s-fs) | Custom endpoints, path style, prefix folders. Folder rename unsupported. |
-| Transfer queue | ✅ Done, tested | Parallel workers, progress/ETA, pause, cancel, retry (3× transient), recursive folders, overwrite policies, `.transfera-part` downloads. |
-| Site manager | ✅ Done | TOML + OS keychain. Groups, colours, duplicate, delete. |
+| Transfer queue | ✅ Done, tested | Parallel workers, progress/ETA, pause, cancel, recursive folders, overwrite policies, `.transfera-part` downloads. |
+| Retries & resume | ✅ Done, tested | Configurable attempts/delay; resume downloads on every protocol, uploads on SFTP/FTP/SCP/local; journal (`queue.toml`) resumes after restart; retry failed jobs anytime. Verified manually with a server restart mid-download (1 GB, SHA-256 identical). |
+| Site manager | ✅ Done | TOML + OS keychain. Colours, duplicate, delete. |
+| Groups | ✅ Done | Create/rename/delete (empty groups persist), collapse, drag & drop, move-to menu. |
+| Import / export | ✅ Done, tested | Portable TOML, optional plain-text passwords, merge never overwrites. |
+| Tray & single instance | ✅ Done (Windows verified) | Close to tray (asked once), tray menu, `--hidden`, link forwarding to the running instance. Linux tray via KSNI: compiled, not tried on a desktop. |
+| Link handlers | ✅ Windows/Linux | Installer/.deb register `sftp/scp/ftp/ftps`; Settings button on Windows. **Not on macOS** (see limitations). |
 | Quick connect | ✅ Done | URL parsing incl. IPv6, S3 bucket URLs. |
 | Drag & drop | ✅ Done | Pane↔pane and OS→remote pane. Remote→OS (drag out) not possible in egui. |
-| UI / design system | ✅ Done | Light/dark/system theme, Inter + Phosphor, toasts, modals, empty states. |
+| UI / design system | ✅ Done | Light/dark/system theme, Inter + Phosphor, toasts, modals, empty states. Responsive down to 720×520 (rail sidebar, single-pane switch, wrapped connect bar, scrollable dialogs, collapsible queue). |
 | i18n | ✅ EN + IT | `rust-i18n`, runtime switch, OS detection. |
 | CI | ✅ | fmt, clippy `-D warnings`, release-profile check, tests on 3 OSes, SFTP container job. |
 | Release pipeline | ✅ | Tag `v*` → 4 targets, SHA256SUMS, notes from CHANGELOG. |
 | Code signing / notarisation | ❌ Not done | See backlog. |
-| Installers (MSI/DMG/AppImage/deb) | ❌ Not done | Archives only. |
+| Installers | ✅ Configured | `cargo-packager`: NSIS (built and inspected locally), deb (built in a Linux container), AppImage and dmg (CI only, not run yet). |
 
 ## 3. Getting productive
 
@@ -86,8 +92,11 @@ Architecture details: [ARCHITECTURE.md](ARCHITECTURE.md).
 1. **FTPS** has no automated test (needs a TLS-enabled test server; libunftp supports FTPS and
    could be wired in with a self-signed cert).
 2. **Overwrite "ask"** mode is not implemented — policies are global, chosen in Settings.
-3. **No resume** of interrupted transfers (FTP `REST`, SFTP offset, HTTP range, S3 multipart resume).
-4. **Retry** of a failed job works only while connected to the same site (matched by display name).
+3. **Upload resume** is not available on WebDAV and S3 (they restart the file); S3 multipart
+   resume would need upload-id bookkeeping.
+4. **Restored/retried jobs of sites without a stored password** only work while that site is
+   connected (the password is taken from the open session) — otherwise they fail with an auth
+   error and can be retried after connecting.
 5. **Parallelism** change requires an app restart (workers are spawned once).
 6. **SFTP**: no ssh-agent, no keyboard-interactive/2FA, no host-key management UI (edit
    `known_hosts` manually).
@@ -105,20 +114,30 @@ Architecture details: [ARCHITECTURE.md](ARCHITECTURE.md).
 14. Desktop automation note: synthetic OS clicks that *teleport* the cursor and click instantly may
     be ignored by custom icon buttons on Windows; real mouse use (hover then click) works. If you
     automate UI tests, hover ~250 ms before clicking.
+15. **macOS links**: macOS delivers `sftp://` links as Apple Events, which winit/eframe 0.36 do
+    not expose, so the schemes are deliberately not registered there (the release job strips the
+    table). Implementing it needs an `NSAppleEventManager` handler (objc2).
+16. **SCP** requires a POSIX shell on the server (`sh`, `ls`, `mkdir`, `mv`, `rm`, `tail`, `cat`);
+    Windows OpenSSH servers (cmd.exe shell) are not supported — use SFTP there.
+17. The Linux tray uses the StatusNotifierItem D-Bus protocol: plain GNOME needs the AppIndicator
+    extension. Without a tray host the window can still be brought back by launching Transfera
+    again (single-instance forwarding).
 
 ## 6. Prioritised backlog
 
 | # | Item | Why / hint |
 | --- | --- | --- |
 | 1 | Password prompt modal when a saved site has no stored secret | UX gap (#9). Add `Dialog::Password { site }` in `ui/dialogs.rs`, trigger from `TransferaApp::connect`. |
-| 2 | Transfer resume + "ask on conflict" dialog | Big UX win for large files. Needs `RemoteFs::download_from(offset)` / `upload_append`. |
+| 2 | "Ask on conflict" dialog | Resume is done; the per-file overwrite question is still missing. |
 | 3 | FTPS integration test with libunftp + self-signed cert | Close the only untested protocol path. |
 | 4 | Code signing (Windows Authenticode) & macOS notarisation, DMG/MSI/AppImage | Removes OS warnings; `cargo-packager` or `cargo-dist` are good candidates. |
 | 5 | SSH agent + keyboard-interactive auth; host-key manager UI | Common enterprise needs. |
 | 6 | Folder synchronisation / compare view | Builds on `IfDifferentSize`/`IfNewer` policies. |
 | 7 | Multiple remote tabs / sessions | Today: one remote connection at a time. |
 | 8 | Bookmarks per site, remote file editing (open with local editor & re-upload) | Classic power features. |
-| 9 | More protocols: SCP, Azure Blob, Google Drive, Dropbox (OpenDAL could help) | Implement `RemoteFs` + conformance suite. |
+| 9 | More protocols: Azure Blob, Google Drive, Dropbox (OpenDAL could help) | Implement `RemoteFs` + conformance suite. SCP is done. |
+| 13 | macOS link handling | Apple Event handler, then re-enable the deep-link table for macOS. |
+| 14 | S3 multipart upload resume, WebDAV chunked upload resume (Nextcloud) | Protocol-specific bookkeeping. |
 | 10 | Live concurrency change, bandwidth limiting | Engine: semaphore + token bucket in `ProgressIo`. |
 | 11 | More languages (DE/FR/ES) | Copy `en.yml`. |
 | 12 | Screenshot regression tests (`egui_kittest`) | Protect the visual design. |
@@ -145,6 +164,24 @@ Architecture details: [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Directory jobs** are expanded by workers into per-file jobs (`JobInfo::parent` links them). The
   UI hides finished folder jobs from the *Completed* tab.
 - **Idle refresh**: when the queue becomes idle, both panes are re-listed so new files appear.
+- **`logic()` vs `ui()`**: all event draining lives in `App::logic`, which eframe also calls while
+  the window is hidden. Anything decided inside `ui()` that needs `logic` (hide/quit from a
+  dialog) must `request_repaint()`, otherwise it waits for the next input event.
+- **egui_extras tables keep the width of resizable columns** across window resizes: the name
+  column is `resizable(false)` so it absorbs the remaining space and the table never overflows.
+- **`Response::lost_focus()` is evaluated lazily**: read it (Enter-to-confirm) *before* calling
+  `request_focus()` again, or Enter never confirms (this was a bug in the v0.1.0 dialogs).
+- **Resume fingerprint**: compare remote size + mtime with the values stored in
+  `.transfera-part.meta`, never remote mtime against the local file time (FTP LIST times are in
+  the server's time zone).
+- **SCP listing** uses `ls -lAL --time-style=+%s` and falls back to plain `ls -l` (the GNU flag
+  is remembered per connection). Everything runs through `sh -c` so the user's login shell
+  (fish, csh…) does not matter.
+- **Single instance** uses a localhost socket + token in `instance.lock`; a stale file is simply
+  replaced. With `TRANSFERA_CONFIG_DIR` set, eframe's UI state goes to `ui.ron` in that folder
+  (handy for isolated test runs).
+- **Windows registry** writes are per-user (`HKCU\Software\Classes`); Windows still requires the
+  user to confirm the default app in Settings when another app owns the scheme.
 - Settings are persisted through eframe storage (`Settings` struct, key `transfera.settings`);
   sites/known_hosts/passwords are **not** in eframe storage.
 
@@ -170,6 +207,23 @@ Architecture details: [ARCHITECTURE.md](ARCHITECTURE.md).
 | FTPS against a real server | **Not verified** (no automated or manual test yet). |
 
 Release page: <https://github.com/th3f3n1x87/transfera/releases/tag/v0.1.0>
+
+## 9b. Verification log for the resume / SCP / tray work (unreleased, 2026-10-20)
+
+| Check | Result |
+| --- | --- |
+| Windows 11: `fmt`, `clippy -D warnings`, `cargo test --workspace` | ✅ 19 app + 32 core unit + 12 integration tests |
+| SFTP + SCP conformance (incl. resume) against `linuxserver/openssh-server` in Docker | ✅ |
+| FTP, WebDAV, S3 (embedded) conformance incl. ranged download / append upload | ✅ |
+| GUI: 1 GB SFTP download, server restarted mid-transfer → retry 2/5 → "resuming from 673 MB" → SHA-256 identical | ✅ |
+| GUI: app killed mid-download → banner "1 transfer interrupted" → Resume → continued from 643 MB, SHA-256 identical | ✅ |
+| GUI: remote folder after server restart → refresh/Retry reconnects and lists the same folder | ✅ |
+| GUI: groups (create/rename via Enter/context menu), import/export through native dialogs | ✅ |
+| GUI: close → "keep running in tray?" → hidden; second launch with `scp://` link → forwarded, window shown, connected to the saved SCP site | ✅ |
+| GUI: layouts at 1320×840, 1000×700, 900×640, 720×520 (connected and disconnected) | ✅ no overlapping controls |
+| NSIS installer built locally; generated script registers the four URL schemes | ✅ (not installed on the dev machine) |
+| Linux (Docker, Debian bookworm): fmt, clippy, 63 tests, `.deb` (deps, icons, `x-scheme-handler` MIME types) | ✅ |
+| macOS build, AppImage, dmg | ⏳ CI only |
 
 ## 10. Contacts / ownership
 

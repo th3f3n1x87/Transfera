@@ -1,7 +1,7 @@
 //! User preferences persisted through eframe's storage.
 
 use serde::{Deserialize, Serialize};
-use transfera_core::transfer::OverwritePolicy;
+use transfera_core::transfer::{OverwritePolicy, RetryPolicy};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ThemeMode {
@@ -20,12 +20,22 @@ pub struct Settings {
     /// Parallel transfers (applied at startup).
     pub concurrency: usize,
     pub overwrite: OverwritePolicy,
+    /// Automatic retries and resume of interrupted transfers.
+    pub retry: RetryPolicy,
     pub show_hidden: bool,
+    /// Closing the window hides Transfera in the system tray (transfers keep running).
+    pub close_to_tray: bool,
+    /// The "still running in the tray" hint was shown once.
+    pub tray_hint_shown: bool,
+    /// Sidebar groups the user collapsed.
+    pub collapsed_groups: Vec<String>,
     /// Last folder shown in the local pane.
     pub local_path: Option<String>,
     /// Recent quick-connect addresses.
     pub history: Vec<String>,
     pub transfers_height: f32,
+    /// The transfer panel is collapsed to its tab bar.
+    pub transfers_collapsed: bool,
 }
 
 impl Default for Settings {
@@ -35,10 +45,15 @@ impl Default for Settings {
             language: String::new(),
             concurrency: 3,
             overwrite: OverwritePolicy::Overwrite,
+            retry: RetryPolicy::default(),
             show_hidden: false,
+            close_to_tray: true,
+            tray_hint_shown: false,
+            collapsed_groups: Vec::new(),
             local_path: None,
             history: Vec::new(),
             transfers_height: 240.0,
+            transfers_collapsed: false,
         }
     }
 }
@@ -121,5 +136,11 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.concurrency, 3);
+        assert_eq!(back.retry, RetryPolicy::default());
+        // Settings saved by older versions keep working.
+        let old: Settings = serde_json::from_str(r#"{"concurrency": 5}"#).unwrap();
+        assert_eq!(old.concurrency, 5);
+        assert!(old.close_to_tray);
+        assert_eq!(old.retry.max_attempts, RetryPolicy::default().max_attempts);
     }
 }

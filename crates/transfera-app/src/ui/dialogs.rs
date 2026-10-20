@@ -40,6 +40,21 @@ pub enum Dialog {
     },
     ConfirmDeleteSite(Site),
     Settings(Settings),
+    /// Create (`original = None`) or rename a group.
+    GroupName {
+        original: Option<String>,
+        name: String,
+    },
+    ConfirmDeleteGroup {
+        name: String,
+        sites: usize,
+    },
+    Export {
+        sites: usize,
+        include_passwords: bool,
+    },
+    /// First time the window is closed: quit, or keep running in the tray?
+    CloseChoice,
 }
 
 /// Result of interacting with a dialog this frame.
@@ -71,6 +86,19 @@ pub enum DialogOutcome {
     },
     DeleteSite(Site),
     ApplySettings(Settings),
+    SaveGroup {
+        original: Option<String>,
+        name: String,
+    },
+    DeleteGroup(String),
+    Export {
+        include_passwords: bool,
+    },
+    /// Register Transfera as the handler of sftp://, ftp://… links (dialog stays open).
+    RegisterProtocols,
+    CloseChoice {
+        to_tray: bool,
+    },
 }
 
 pub struct SiteEditor {
@@ -79,10 +107,12 @@ pub struct SiteEditor {
     pub show_password: bool,
     pub is_new: bool,
     pub error: Option<String>,
+    /// Existing groups offered by the group picker.
+    pub groups: Vec<String>,
 }
 
 impl SiteEditor {
-    pub fn new(site: Site, is_new: bool) -> Self {
+    pub fn new(site: Site, is_new: bool, groups: Vec<String>) -> Self {
         let password = site
             .password
             .clone()
@@ -98,6 +128,7 @@ impl SiteEditor {
             show_password: false,
             is_new,
             error: None,
+            groups,
         }
     }
 }
@@ -165,7 +196,14 @@ pub fn show(ctx: &egui::Context, p: &Palette, dialog: &mut Dialog) -> DialogOutc
         Dialog::ConfirmDelete { .. } => "delete",
         Dialog::ConfirmDeleteSite(_) => "delete-site",
         Dialog::Settings(_) => "settings",
+        Dialog::GroupName { .. } => "group",
+        Dialog::ConfirmDeleteGroup { .. } => "delete-group",
+        Dialog::Export { .. } => "export",
+        Dialog::CloseChoice => "close",
     };
+    // Modals never exceed the window: narrower on small screens, scrollable when too tall.
+    let screen = ctx.content_rect();
+    let margin = 48.0;
     let modal = egui::Modal::new(egui::Id::new(("transfera-modal", kind)))
         .frame(modal_frame(p))
         .backdrop_color(egui::Color32::from_black_alpha(if p.dark {
@@ -174,125 +212,259 @@ pub fn show(ctx: &egui::Context, p: &Palette, dialog: &mut Dialog) -> DialogOutc
             90
         }));
     let resp = modal.show(ctx, |ui| {
-        ui.set_width(match dialog {
-            Dialog::SiteEditor(_) => 520.0,
+        let wanted: f32 = match dialog {
+            Dialog::SiteEditor(_) => 540.0,
             Dialog::HostKey { .. } | Dialog::HostKeyMismatch { .. } => 500.0,
-            Dialog::Settings(_) => 460.0,
+            Dialog::Settings(_) => 520.0,
+            Dialog::Export { .. } | Dialog::CloseChoice => 440.0,
             _ => 400.0,
-        });
-        outcome = match dialog {
-            Dialog::SiteEditor(ed) => site_editor(ui, p, ed),
-            Dialog::HostKey {
-                site,
-                host,
-                port,
-                fingerprint,
-                key,
-            } => host_key(ui, p, site, host, *port, fingerprint, key),
-            Dialog::HostKeyMismatch {
-                host,
-                expected,
-                actual,
-            } => host_key_mismatch(ui, p, host, expected, actual),
-            Dialog::NewFolder { side, name } => {
-                header(
-                    ui,
-                    p,
-                    icons::FOLDER_PLUS,
-                    p.folder,
-                    &t!("dialog.new_folder"),
-                    "",
-                );
-                let r = text_field(ui, name, &t!("dialog.folder_name"), ui.available_width());
-                if ui.memory(|m| m.focused().is_none()) {
-                    r.request_focus();
-                }
-                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                buttons(
-                    ui,
-                    p,
-                    &t!("action.create"),
-                    !name.trim().is_empty(),
-                    false,
-                    enter,
-                    || DialogOutcome::CreateFolder {
-                        side: *side,
-                        name: name.trim().to_owned(),
-                    },
-                )
-            }
-            Dialog::Rename { side, entry, name } => {
-                header(
-                    ui,
-                    p,
-                    icons::PENCIL_SIMPLE,
-                    p.accent,
-                    &t!("dialog.rename"),
-                    &entry.name,
-                );
-                let r = text_field(ui, name, "", ui.available_width());
-                if ui.memory(|m| m.focused().is_none()) {
-                    r.request_focus();
-                }
-                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let valid = !name.trim().is_empty() && name.trim() != entry.name;
-                buttons(ui, p, &t!("action.rename"), valid, false, enter, || {
-                    DialogOutcome::Rename {
-                        side: *side,
-                        entry: entry.clone(),
-                        name: name.trim().to_owned(),
-                    }
-                })
-            }
-            Dialog::ConfirmDelete { side, entries } => {
-                let subtitle = if entries.len() == 1 {
-                    entries[0].name.clone()
-                } else {
-                    t!("dialog.n_items", n = entries.len()).to_string()
-                };
-                header(
-                    ui,
-                    p,
-                    icons::TRASH,
-                    p.danger,
-                    &t!("dialog.delete_title"),
-                    &subtitle,
-                );
-                ui.label(RichText::new(t!("dialog.delete_body")).color(p.text_muted));
-                if entries.iter().any(|e| e.is_dir()) {
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "{}  {}",
-                            icons::WARNING,
-                            t!("dialog.delete_recursive")
-                        ))
-                        .color(p.warning),
-                    );
-                }
-                buttons(ui, p, &t!("action.delete"), true, true, false, || {
-                    DialogOutcome::Delete {
-                        side: *side,
-                        entries: entries.clone(),
-                    }
-                })
-            }
-            Dialog::ConfirmDeleteSite(site) => {
-                header(
-                    ui,
-                    p,
-                    icons::TRASH,
-                    p.danger,
-                    &t!("dialog.delete_site"),
-                    &site.display_name(),
-                );
-                ui.label(RichText::new(t!("dialog.delete_site_body")).color(p.text_muted));
-                buttons(ui, p, &t!("action.delete"), true, true, false, || {
-                    DialogOutcome::DeleteSite(site.clone())
-                })
-            }
-            Dialog::Settings(s) => settings(ui, p, s),
         };
+        ui.set_width(wanted.min(screen.width() - margin * 2.0).max(260.0));
+        egui::ScrollArea::vertical()
+            .max_height((screen.height() - margin * 2.0 - 44.0).max(160.0))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                outcome = match dialog {
+                    Dialog::SiteEditor(ed) => site_editor(ui, p, ed),
+                    Dialog::HostKey {
+                        site,
+                        host,
+                        port,
+                        fingerprint,
+                        key,
+                    } => host_key(ui, p, site, host, *port, fingerprint, key),
+                    Dialog::HostKeyMismatch {
+                        host,
+                        expected,
+                        actual,
+                    } => host_key_mismatch(ui, p, host, expected, actual),
+                    Dialog::NewFolder { side, name } => {
+                        header(
+                            ui,
+                            p,
+                            icons::FOLDER_PLUS,
+                            p.folder,
+                            &t!("dialog.new_folder"),
+                            "",
+                        );
+                        let r =
+                            text_field(ui, name, &t!("dialog.folder_name"), ui.available_width());
+                        // Read Enter before re-focusing: `lost_focus()` is evaluated lazily.
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if !enter && ui.memory(|m| m.focused().is_none()) {
+                            r.request_focus();
+                        }
+                        buttons(
+                            ui,
+                            p,
+                            &t!("action.create"),
+                            !name.trim().is_empty(),
+                            false,
+                            enter,
+                            || DialogOutcome::CreateFolder {
+                                side: *side,
+                                name: name.trim().to_owned(),
+                            },
+                        )
+                    }
+                    Dialog::Rename { side, entry, name } => {
+                        header(
+                            ui,
+                            p,
+                            icons::PENCIL_SIMPLE,
+                            p.accent,
+                            &t!("dialog.rename"),
+                            &entry.name,
+                        );
+                        let r = text_field(ui, name, "", ui.available_width());
+                        // Read Enter before re-focusing: `lost_focus()` is evaluated lazily.
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if !enter && ui.memory(|m| m.focused().is_none()) {
+                            r.request_focus();
+                        }
+                        let valid = !name.trim().is_empty() && name.trim() != entry.name;
+                        buttons(ui, p, &t!("action.rename"), valid, false, enter, || {
+                            DialogOutcome::Rename {
+                                side: *side,
+                                entry: entry.clone(),
+                                name: name.trim().to_owned(),
+                            }
+                        })
+                    }
+                    Dialog::ConfirmDelete { side, entries } => {
+                        let subtitle = if entries.len() == 1 {
+                            entries[0].name.clone()
+                        } else {
+                            t!("dialog.n_items", n = entries.len()).to_string()
+                        };
+                        header(
+                            ui,
+                            p,
+                            icons::TRASH,
+                            p.danger,
+                            &t!("dialog.delete_title"),
+                            &subtitle,
+                        );
+                        ui.label(RichText::new(t!("dialog.delete_body")).color(p.text_muted));
+                        if entries.iter().any(|e| e.is_dir()) {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}  {}",
+                                    icons::WARNING,
+                                    t!("dialog.delete_recursive")
+                                ))
+                                .color(p.warning),
+                            );
+                        }
+                        buttons(ui, p, &t!("action.delete"), true, true, false, || {
+                            DialogOutcome::Delete {
+                                side: *side,
+                                entries: entries.clone(),
+                            }
+                        })
+                    }
+                    Dialog::ConfirmDeleteSite(site) => {
+                        header(
+                            ui,
+                            p,
+                            icons::TRASH,
+                            p.danger,
+                            &t!("dialog.delete_site"),
+                            &site.display_name(),
+                        );
+                        ui.label(RichText::new(t!("dialog.delete_site_body")).color(p.text_muted));
+                        buttons(ui, p, &t!("action.delete"), true, true, false, || {
+                            DialogOutcome::DeleteSite(site.clone())
+                        })
+                    }
+                    Dialog::Settings(s) => settings(ui, p, s),
+                    Dialog::GroupName { original, name } => {
+                        let title = if original.is_some() {
+                            t!("dialog.rename_group")
+                        } else {
+                            t!("dialog.new_group")
+                        };
+                        header(
+                            ui,
+                            p,
+                            icons::FOLDER_SIMPLE_PLUS,
+                            p.folder,
+                            &title,
+                            original.as_deref().unwrap_or_default(),
+                        );
+                        let r =
+                            text_field(ui, name, &t!("dialog.group_name"), ui.available_width());
+                        // Read Enter before re-focusing: `lost_focus()` is evaluated lazily.
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if !enter && ui.memory(|m| m.focused().is_none()) {
+                            r.request_focus();
+                        }
+                        let valid =
+                            !name.trim().is_empty() && original.as_deref() != Some(name.trim());
+                        let confirm = if original.is_some() {
+                            t!("action.rename")
+                        } else {
+                            t!("action.create")
+                        };
+                        buttons(ui, p, &confirm, valid, false, enter, || {
+                            DialogOutcome::SaveGroup {
+                                original: original.clone(),
+                                name: name.trim().to_owned(),
+                            }
+                        })
+                    }
+                    Dialog::ConfirmDeleteGroup { name, sites } => {
+                        header(
+                            ui,
+                            p,
+                            icons::TRASH,
+                            p.danger,
+                            &t!("dialog.delete_group"),
+                            name,
+                        );
+                        ui.label(
+                            RichText::new(t!("dialog.delete_group_body", n = *sites))
+                                .color(p.text_muted),
+                        );
+                        buttons(ui, p, &t!("action.delete"), true, true, false, || {
+                            DialogOutcome::DeleteGroup(name.clone())
+                        })
+                    }
+                    Dialog::CloseChoice => {
+                        header(ui, p, icons::TRAY, p.accent, &t!("dialog.close_title"), "");
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(t!("dialog.close_body")).color(p.text_muted),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(18.0);
+                        let mut out = DialogOutcome::None;
+                        ui.allocate_ui_with_layout(
+                            vec2(ui.available_width(), 36.0),
+                            Layout::right_to_left(Align::Center),
+                            |ui| {
+                                if theme::primary_button(
+                                    ui,
+                                    p,
+                                    format!("{}  {}", icons::TRAY, t!("dialog.close_to_tray")),
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    out = DialogOutcome::CloseChoice { to_tray: true };
+                                }
+                                if theme::secondary_button(ui, p, t!("dialog.close_quit")).clicked()
+                                {
+                                    out = DialogOutcome::CloseChoice { to_tray: false };
+                                }
+                            },
+                        );
+                        out
+                    }
+                    Dialog::Export {
+                        sites,
+                        include_passwords,
+                    } => {
+                        header(
+                            ui,
+                            p,
+                            icons::EXPORT,
+                            p.accent,
+                            &t!("dialog.export_title"),
+                            &t!("dialog.export_subtitle", n = *sites),
+                        );
+                        ui.checkbox(include_passwords, t!("dialog.export_passwords"));
+                        if *include_passwords {
+                            ui.add_space(6.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "{}  {}",
+                                        icons::WARNING,
+                                        t!("dialog.export_passwords_warning")
+                                    ))
+                                    .color(p.warning),
+                                )
+                                .wrap(),
+                            );
+                        }
+                        let include = *include_passwords;
+                        buttons(
+                            ui,
+                            p,
+                            &t!("dialog.export_save"),
+                            *sites > 0,
+                            false,
+                            false,
+                            || DialogOutcome::Export {
+                                include_passwords: include,
+                            },
+                        )
+                    }
+                };
+            });
     });
     if resp.should_close() && matches!(outcome, DialogOutcome::None) {
         outcome = DialogOutcome::Close;
@@ -350,11 +522,13 @@ fn site_editor(ui: &mut Ui, p: &Palette, ed: &mut SiteEditor) -> DialogOutcome {
 
     let s = &mut ed.site;
     let full = ui.available_width();
+    // Second grid column: everything right of the labels.
+    let field_w = (full - 128.0).max(140.0);
 
     // Protocol segmented control.
     field_label(ui, p, &t!("site.protocol"));
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         for proto in Protocol::REMOTE {
             let active = s.protocol == proto;
             let btn = egui::Button::new(
@@ -365,7 +539,12 @@ fn site_editor(ui: &mut Ui, p: &Palette, ed: &mut SiteEditor) -> DialogOutcome {
             .fill(if active { p.accent } else { p.surface_alt })
             .stroke(egui::Stroke::NONE)
             .corner_radius(8.0)
-            .min_size(vec2((full - 16.0) / 5.0, 30.0));
+            .min_size(vec2(
+                ((full - 4.0 * (Protocol::REMOTE.len() - 1) as f32)
+                    / Protocol::REMOTE.len() as f32)
+                    .max(40.0),
+                30.0,
+            ));
             if ui.add(btn).clicked() && !active {
                 let default_port = s.port == s.protocol.default_port()
                     || (s.protocol == Protocol::Ftps && s.port == 990);
@@ -384,40 +563,42 @@ fn site_editor(ui: &mut Ui, p: &Palette, ed: &mut SiteEditor) -> DialogOutcome {
         .min_col_width(110.0)
         .show(ui, |ui| {
             field_label(ui, p, &t!("site.name"));
-            text_field(ui, &mut s.name, &t!("site.name_hint"), 340.0);
+            text_field(ui, &mut s.name, &t!("site.name_hint"), field_w);
             ui.end_row();
 
             if s.protocol == Protocol::S3 {
                 field_label(ui, p, &t!("site.endpoint"));
                 ui.horizontal(|ui| {
-                    text_field(ui, &mut s.host, &t!("site.endpoint_hint"), 250.0);
+                    text_field(ui, &mut s.host, &t!("site.endpoint_hint"), field_w - 90.0);
                     port_field(ui, &mut s.port);
                 });
                 ui.end_row();
                 field_label(ui, p, &t!("site.bucket"));
-                text_field(ui, &mut s.bucket, "my-bucket", 340.0);
+                text_field(ui, &mut s.bucket, "my-bucket", field_w);
                 ui.end_row();
                 field_label(ui, p, &t!("site.region"));
-                text_field(ui, &mut s.region, "us-east-1", 340.0);
+                text_field(ui, &mut s.region, "us-east-1", field_w);
                 ui.end_row();
                 field_label(ui, p, &t!("connect.access_key"));
-                text_field(ui, &mut s.username, "", 340.0);
+                text_field(ui, &mut s.username, "", field_w);
                 ui.end_row();
             } else {
                 field_label(ui, p, &t!("site.host"));
                 ui.horizontal(|ui| {
-                    text_field(ui, &mut s.host, "example.com", 250.0);
+                    text_field(ui, &mut s.host, "example.com", field_w - 90.0);
                     port_field(ui, &mut s.port);
                 });
                 ui.end_row();
                 field_label(ui, p, &t!("connect.user"));
-                text_field(ui, &mut s.username, "", 340.0);
+                text_field(ui, &mut s.username, "", field_w);
                 ui.end_row();
             }
 
             let pass_label = match s.protocol {
                 Protocol::S3 => t!("connect.secret_key"),
-                Protocol::Sftp if !s.key_path.trim().is_empty() => t!("site.passphrase"),
+                Protocol::Sftp | Protocol::Scp if !s.key_path.trim().is_empty() => {
+                    t!("site.passphrase")
+                }
                 _ => t!("connect.password"),
             };
             field_label(ui, p, &pass_label);
@@ -425,7 +606,7 @@ fn site_editor(ui: &mut Ui, p: &Palette, ed: &mut SiteEditor) -> DialogOutcome {
                 ui.add(
                     egui::TextEdit::singleline(&mut ed.password)
                         .password(!ed.show_password)
-                        .desired_width(300.0)
+                        .desired_width(field_w - 40.0)
                         .margin(egui::Margin::symmetric(8, 7)),
                 );
                 let eye = if ed.show_password {
@@ -443,10 +624,10 @@ fn site_editor(ui: &mut Ui, p: &Palette, ed: &mut SiteEditor) -> DialogOutcome {
             ui.checkbox(&mut s.save_password, t!("site.save_password"));
             ui.end_row();
 
-            if s.protocol == Protocol::Sftp {
+            if matches!(s.protocol, Protocol::Sftp | Protocol::Scp) {
                 field_label(ui, p, &t!("site.key"));
                 ui.horizontal(|ui| {
-                    text_field(ui, &mut s.key_path, &t!("site.key_hint"), 300.0);
+                    text_field(ui, &mut s.key_path, &t!("site.key_hint"), field_w - 40.0);
                     if theme::icon_button(ui, p, icons::KEY, &t!("site.browse"), true).clicked()
                         && let Some(path) = rfd::FileDialog::new().pick_file()
                     {
@@ -462,15 +643,36 @@ fn site_editor(ui: &mut Ui, p: &Palette, ed: &mut SiteEditor) -> DialogOutcome {
             } else {
                 "/"
             };
-            text_field(ui, &mut s.initial_path, hint, 340.0);
+            text_field(ui, &mut s.initial_path, hint, field_w);
             ui.end_row();
 
             field_label(ui, p, &t!("site.group"));
-            text_field(ui, &mut s.group, &t!("site.group_hint"), 340.0);
+            ui.horizontal(|ui| {
+                text_field(ui, &mut s.group, &t!("site.group_hint"), field_w - 40.0);
+                let pick = theme::icon_button(
+                    ui,
+                    p,
+                    icons::CARET_DOWN,
+                    &t!("site.pick_group"),
+                    !ed.groups.is_empty(),
+                );
+                egui::Popup::menu(&pick).show(|ui| {
+                    ui.set_min_width(160.0);
+                    if ui.button(t!("sidebar.no_group")).clicked() {
+                        s.group.clear();
+                    }
+                    ui.separator();
+                    for g in &ed.groups {
+                        if ui.selectable_label(s.group == *g, g.as_str()).clicked() {
+                            s.group = g.clone();
+                        }
+                    }
+                });
+            });
             ui.end_row();
 
             field_label(ui, p, &t!("site.color"));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for (i, c) in theme::AVATAR_COLORS.iter().enumerate() {
                     let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::click());
                     ui.painter().circle_filled(r.center(), 9.0, *c);
@@ -658,45 +860,110 @@ fn host_key_mismatch(
 
 fn settings(ui: &mut Ui, p: &Palette, s: &mut Settings) -> DialogOutcome {
     header(ui, p, icons::GEAR, p.accent, &t!("settings.title"), "");
-    egui::Grid::new("settings-grid")
-        .num_columns(2)
-        .spacing(vec2(16.0, 12.0))
-        .show(ui, |ui| {
-            field_label(ui, p, &t!("settings.concurrency"));
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut s.concurrency, 1..=8));
-                ui.label(
-                    RichText::new(t!("settings.restart"))
-                        .size(11.0)
-                        .color(p.text_faint),
+    let mut out = DialogOutcome::None;
+    let grid = |ui: &mut Ui, id: &str, add: &mut dyn FnMut(&mut Ui)| {
+        egui::Grid::new(id)
+            .num_columns(2)
+            .spacing(vec2(16.0, 12.0))
+            .min_col_width(150.0)
+            .show(ui, |ui| add(ui));
+    };
+
+    theme::section_label(ui, p, &t!("settings.section_transfers"));
+    ui.add_space(4.0);
+    grid(ui, "settings-transfers", &mut |ui| {
+        field_label(ui, p, &t!("settings.concurrency"));
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::Slider::new(&mut s.concurrency, 1..=8));
+            ui.label(
+                RichText::new(t!("settings.restart"))
+                    .size(11.0)
+                    .color(p.text_faint),
+            );
+        });
+        ui.end_row();
+
+        field_label(ui, p, &t!("settings.overwrite"));
+        egui::ComboBox::from_id_salt("overwrite")
+            .width(220.0)
+            .selected_text(policy_label(s.overwrite))
+            .show_ui(ui, |ui| {
+                for pol in [
+                    OverwritePolicy::Overwrite,
+                    OverwritePolicy::IfNewer,
+                    OverwritePolicy::IfDifferentSize,
+                    OverwritePolicy::Skip,
+                ] {
+                    ui.selectable_value(&mut s.overwrite, pol, policy_label(pol));
+                }
+            });
+        ui.end_row();
+
+        field_label(ui, p, &t!("settings.attempts"));
+        ui.add(egui::Slider::new(&mut s.retry.max_attempts, 1..=20))
+            .on_hover_text(t!("settings.attempts_hint"));
+        ui.end_row();
+
+        field_label(ui, p, &t!("settings.retry_delay"));
+        ui.add(egui::Slider::new(&mut s.retry.delay_secs, 1..=60).suffix(" s"))
+            .on_hover_text(t!("settings.retry_delay_hint"));
+        ui.end_row();
+
+        field_label(ui, p, &t!("settings.resume"));
+        ui.checkbox(&mut s.retry.resume, t!("settings.resume_hint"));
+        ui.end_row();
+    });
+
+    ui.add_space(12.0);
+    theme::section_label(ui, p, &t!("settings.section_general"));
+    ui.add_space(4.0);
+    grid(ui, "settings-general", &mut |ui| {
+        field_label(ui, p, &t!("settings.hidden"));
+        ui.checkbox(&mut s.show_hidden, "");
+        ui.end_row();
+
+        field_label(ui, p, &t!("settings.close_to_tray"));
+        ui.checkbox(&mut s.close_to_tray, t!("settings.close_to_tray_hint"));
+        ui.end_row();
+
+        if cfg!(windows) {
+            field_label(ui, p, &t!("settings.default_app"));
+            ui.vertical(|ui| {
+                if theme::secondary_button(
+                    ui,
+                    p,
+                    format!(
+                        "{}  {}",
+                        icons::LINK_SIMPLE,
+                        t!("settings.default_app_button")
+                    ),
+                )
+                .clicked()
+                {
+                    out = DialogOutcome::RegisterProtocols;
+                }
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(t!("settings.default_app_hint"))
+                            .size(11.0)
+                            .color(p.text_faint),
+                    )
+                    .wrap(),
                 );
             });
             ui.end_row();
+        }
+    });
 
-            field_label(ui, p, &t!("settings.overwrite"));
-            egui::ComboBox::from_id_salt("overwrite")
-                .width(220.0)
-                .selected_text(policy_label(s.overwrite))
-                .show_ui(ui, |ui| {
-                    for pol in [
-                        OverwritePolicy::Overwrite,
-                        OverwritePolicy::IfNewer,
-                        OverwritePolicy::IfDifferentSize,
-                        OverwritePolicy::Skip,
-                    ] {
-                        ui.selectable_value(&mut s.overwrite, pol, policy_label(pol));
-                    }
-                });
-            ui.end_row();
-
-            field_label(ui, p, &t!("settings.hidden"));
-            ui.checkbox(&mut s.show_hidden, "");
-            ui.end_row();
-        });
     let snapshot = s.clone();
-    buttons(ui, p, &t!("action.save"), true, false, false, || {
+    let save = buttons(ui, p, &t!("action.save"), true, false, false, || {
         DialogOutcome::ApplySettings(snapshot)
-    })
+    });
+    if matches!(out, DialogOutcome::None) {
+        save
+    } else {
+        out
+    }
 }
 
 pub fn policy_label(p: OverwritePolicy) -> String {

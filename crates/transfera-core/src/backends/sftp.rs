@@ -1,66 +1,20 @@
 //! SFTP backend (pure Rust: `russh` + `russh-sftp`) with trust-on-first-use host keys.
 
-use std::sync::{Arc, Mutex as StdMutex};
-use std::time::Duration;
+use std::io::SeekFrom;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use russh::client::{self, Handle};
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate, load_secret_key};
+use russh::client::Handle;
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
-use russh_sftp::protocol::StatusCode;
-use tokio::io::AsyncWriteExt;
+use russh_sftp::protocol::{OpenFlags, StatusCode};
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
-use crate::known_hosts::{HostKeyStatus, KnownHosts};
+use super::ssh::{self, ClientHandler};
+use crate::known_hosts::KnownHosts;
 use crate::path;
 use crate::vfs::{Entry, EntryKind, RemoteFs, Sink, Source};
 use crate::{Error, Protocol, Result, Site};
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// Host-key problem detected during the handshake, reported after `connect` fails.
-#[derive(Debug, Clone)]
-enum KeyIssue {
-    Unknown { fingerprint: String, key: String },
-    Mismatch { expected: String, actual: String },
-}
-
-struct ClientHandler {
-    host: String,
-    port: u16,
-    known_hosts: KnownHosts,
-    issue: Arc<StdMutex<Option<KeyIssue>>>,
-}
-
-impl client::Handler for ClientHandler {
-    type Error = russh::Error;
-
-    async fn check_server_key(
-        &mut self,
-        server_public_key: &PublicKeyOrCertificate,
-    ) -> std::result::Result<bool, Self::Error> {
-        let key = server_public_key.public_key();
-        let openssh = key.to_openssh().unwrap_or_default();
-        match self.known_hosts.check(&self.host, self.port, &openssh) {
-            HostKeyStatus::Trusted => Ok(true),
-            HostKeyStatus::Unknown => {
-                *self.issue.lock().unwrap() = Some(KeyIssue::Unknown {
-                    fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
-                    key: openssh,
-                });
-                Ok(false)
-            }
-            HostKeyStatus::Mismatch(expected) => {
-                *self.issue.lock().unwrap() = Some(KeyIssue::Mismatch {
-                    expected,
-                    actual: openssh,
-                });
-                Ok(false)
-            }
-        }
-    }
-}
 
 /// Live SFTP session.
 pub struct SftpFs {
@@ -76,11 +30,14 @@ fn map_sftp(e: SftpError) -> Error {
                 StatusCode::NoSuchFile => Error::NotFound(msg),
                 StatusCode::PermissionDenied => Error::PermissionDenied(msg),
                 StatusCode::OpUnsupported => Error::Unsupported(msg),
+                StatusCode::NoConnection | StatusCode::ConnectionLost => Error::Connection(msg),
                 _ => Error::Protocol(format!("{:?}: {msg}", status.status_code)),
             }
         }
         SftpError::IO(m) => Error::Connection(m),
         SftpError::Timeout => Error::Connection("timeout".into()),
+        // The channel went away under us (session closed, network drop…).
+        SftpError::UnexpectedBehavior(m) => Error::Connection(m),
         other => Error::Protocol(other.to_string()),
     }
 }
@@ -92,70 +49,7 @@ impl SftpFs {
 
     /// Connects using an explicit known-hosts store (used by tests).
     pub async fn connect_with(site: &Site, known_hosts: KnownHosts) -> Result<Self> {
-        let issue = Arc::new(StdMutex::new(None));
-        let handler = ClientHandler {
-            host: site.host.clone(),
-            port: site.port,
-            known_hosts,
-            issue: issue.clone(),
-        };
-        let config = Arc::new(client::Config {
-            inactivity_timeout: Some(Duration::from_secs(600)),
-            keepalive_interval: Some(Duration::from_secs(30)),
-            ..Default::default()
-        });
-        let connecting = client::connect(config, (site.host.as_str(), site.port), handler);
-        let result = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
-            .await
-            .map_err(|_| Error::Connection(format!("timed out connecting to {}", site.host)))?;
-
-        let mut session = match result {
-            Ok(s) => s,
-            Err(e) => {
-                let found = issue.lock().unwrap().take();
-                return Err(match found {
-                    Some(KeyIssue::Unknown { fingerprint, key }) => Error::UnknownHostKey {
-                        host: site.host.clone(),
-                        port: site.port,
-                        fingerprint,
-                        key,
-                    },
-                    Some(KeyIssue::Mismatch { expected, actual }) => Error::HostKeyMismatch {
-                        host: site.host.clone(),
-                        expected,
-                        actual,
-                    },
-                    None => Error::Connection(e.to_string()),
-                });
-            }
-        };
-
-        let secret = site.password.clone().unwrap_or_default();
-        let auth = if !site.key_path.trim().is_empty() {
-            let passphrase = (!secret.is_empty()).then_some(secret.as_str());
-            let key = load_secret_key(site.key_path.trim(), passphrase)
-                .map_err(|e| Error::Auth(format!("cannot load private key: {e}")))?;
-            let hash = session
-                .best_supported_rsa_hash()
-                .await
-                .map_err(|e| Error::Connection(e.to_string()))?
-                .flatten();
-            session
-                .authenticate_publickey(
-                    site.username.clone(),
-                    PrivateKeyWithHashAlg::new(Arc::new(key), hash),
-                )
-                .await
-        } else {
-            session
-                .authenticate_password(site.username.clone(), secret)
-                .await
-        }
-        .map_err(|e| Error::Auth(e.to_string()))?;
-        if !auth.success() {
-            return Err(Error::Auth("the server rejected the credentials".into()));
-        }
-
+        let session = ssh::connect(site, known_hosts).await?;
         let channel = session
             .channel_open_session()
             .await
@@ -287,11 +181,47 @@ impl RemoteFs for SftpFs {
         Ok(n)
     }
 
+    fn can_resume_download(&self) -> bool {
+        true
+    }
+
+    fn can_resume_upload(&self) -> bool {
+        true
+    }
+
+    async fn download_from(&self, p: &str, offset: u64, sink: Sink<'_>) -> Result<u64> {
+        let mut file = self.sftp.open(path::normalize(p)).await.map_err(map_sftp)?;
+        file.seek(SeekFrom::Start(offset)).await?;
+        let n = tokio::io::copy(&mut file, sink).await?;
+        sink.flush().await?;
+        file.shutdown().await.ok();
+        Ok(n)
+    }
+
+    async fn upload_from(
+        &self,
+        p: &str,
+        offset: u64,
+        source: Source<'_>,
+        size: u64,
+    ) -> Result<u64> {
+        if offset == 0 {
+            return self.upload(p, source, size).await;
+        }
+        let mut file = self
+            .sftp
+            .open_with_flags(path::normalize(p), OpenFlags::WRITE)
+            .await
+            .map_err(map_sftp)?;
+        file.seek(SeekFrom::Start(offset)).await?;
+        let n = tokio::io::copy(source, &mut file).await?;
+        file.flush().await?;
+        file.shutdown().await?;
+        Ok(n)
+    }
+
     async fn disconnect(&self) -> Result<()> {
         self.sftp.close().await.ok();
-        self.session
-            .disconnect(russh::Disconnect::ByApplication, "bye", "en")
-            .await
-            .map_err(|e| Error::Connection(e.to_string()))
+        ssh::disconnect(&self.session).await
     }
 }

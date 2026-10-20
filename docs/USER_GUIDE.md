@@ -26,6 +26,7 @@ Type an address in the top bar and press **Enter** or click **Connect**:
 | --- | --- |
 | `example.com` | SFTP on port 22 (default protocol of the selector) |
 | `sftp://alice@example.com:2222/var/www` | SFTP as *alice*, port 2222, opens `/var/www` |
+| `scp://root@10.0.0.5` | SCP as *root* on port 22 |
 | `ftp://ftp.example.com` | Plain FTP (anonymous if no user) |
 | `ftps://example.com:990` | FTPS with implicit TLS |
 | `https://cloud.example.com/remote.php/dav/files/alice` | WebDAV over HTTPS |
@@ -38,8 +39,9 @@ site.
 
 Click **New site** (or right-click a site → *Edit*). Fields depend on the protocol:
 
-- **SFTP** — host, port, user, password *or* private key (OpenSSH/PEM; the password field then
-  becomes the key passphrase).
+- **SFTP / SCP** — host, port, user, password *or* private key (OpenSSH/PEM; the password field
+  then becomes the key passphrase). SCP needs an account with a POSIX shell and the `scp` program
+  on the server (any normal Linux/BSD/macOS account); SFTP-only accounts must use SFTP.
 - **FTP / FTPS** — passive mode (recommended), implicit TLS (port 990), accept self-signed
   certificates.
 - **WebDAV** — use *Start folder* for the server mount point (e.g. `/remote.php/dav/files/alice`
@@ -51,7 +53,37 @@ Click **New site** (or right-click a site → *Edit*). Fields depend on the prot
 in your OS keychain. If you disable it, nothing is stored: open the site (*Edit*), type the
 password and use **Save & connect** each time.
 
-Click a site in the sidebar to connect. Right-click for *Connect / Edit / Duplicate / Delete*.
+Click a site in the sidebar to connect. Right-click for *Connect / Edit / Duplicate /
+Move to group / Delete*.
+
+### Groups
+
+- **Create** a group from the sidebar **⋯** menu → *New group* (it stays even while empty), or by
+  typing a new name in the *Group* field of a site.
+- **Move** a site by dragging it onto a group header, or right-click → *Move to group*. Drop it on
+  the *Sites* label (or pick *No group*) to take it out of its group.
+- **Right-click a group** for *New site in this group*, *Rename group* and *Delete group* (its
+  sites are kept, without a group). Click a group header to collapse or expand it; the counter
+  shows how many sites it contains.
+
+### Import and export
+
+Sidebar **⋯** → *Export sites…* writes all sites and groups to a `.toml` file. Tick *Include
+passwords* only if you need them on the other computer: they are written **in plain text**, so
+keep the file private and delete it after importing. *Import sites…* reads such a file (or a
+`sites.toml` copied from another installation): new sites are added, identical ones are skipped
+and a site that differs from an existing one with the same id is added as a copy — nothing is
+overwritten. Imported passwords go to the OS keychain.
+
+### Opening links
+
+`sftp://`, `scp://`, `ftp://` and `ftps://` links (for example in a browser, a chat or a
+shortcut) open in Transfera: it connects, reusing a saved site with the same protocol, host, port
+and user (so its stored password is used). If Transfera is already running — even hidden in the
+tray — the link goes to that window. The Windows installer and the Linux packages register
+Transfera for these links; with the portable Windows build use **Settings → Links**, then confirm
+Transfera in the Windows *Default apps* page that opens. You can also start
+`transfera sftp://user@host/path` from a terminal; `--hidden` starts directly in the tray.
 
 ### First connection to an SFTP server
 
@@ -78,8 +110,33 @@ refused and a warning explains why.
 
 The **Queue** tab shows active jobs with progress, speed and ETA. Folders are scanned first and
 then each file appears as its own job. Use ⏸ to pause the queue (running files finish), ✕ to cancel
-everything, or the ✕ on a single row. Failed jobs can be retried from the **Failed** tab while
-connected to the same site. **Activity** keeps a timestamped log of everything that happened.
+everything, or the ✕ on a single row. Failed jobs can be retried from the **Failed** tab (one by
+one or with *Retry all failed*), whichever site you are connected to. **Activity** keeps a
+timestamped log of everything that happened. The ⌄ button collapses the panel to its tab bar.
+
+### Retries and resume
+
+When a transfer fails because of the network or the server (connection reset, timeout, server
+restart, "421 Service not available", HTTP 503…), Transfera waits and tries again — the row shows
+*Retrying in 6s (attempt 3/5)*. With **Resume** enabled the next attempt continues from where the
+previous one stopped instead of starting over:
+
+| Protocol | Downloads | Uploads |
+| --- | --- | --- |
+| SFTP | ✅ | ✅ |
+| FTP / FTPS | ✅ (`REST`) | ✅ (`APPE`) |
+| SCP | ✅ | ✅ |
+| WebDAV | ✅ (HTTP `Range`) | restarts |
+| S3 | ✅ (ranged GET) | restarts |
+
+A download is written to `<name>.transfera-part` and renamed when complete; next to it a small
+`.transfera-part.meta` file remembers the remote file's size and date, so a part is only continued
+if the remote file has not changed meanwhile.
+
+If Transfera is closed (or crashes) while transfers are running, they are remembered: at the next
+start a banner in the transfer panel says how many were interrupted — **Resume** continues them,
+**Discard** forgets them and deletes their partial files. Errors that cannot go away by waiting
+(wrong password, permission denied, file not found) are not retried.
 
 ### When a file already exists
 
@@ -103,9 +160,30 @@ whole content after confirmation. Shortcuts: **F2** rename, **Delete** delete, *
 | --- | --- |
 | Parallel transfers | 1–8 simultaneous jobs; applied after restart. |
 | When a file exists | See above. |
+| Attempts per file | 1–20 (1 = no automatic retry). Default 5. |
+| Wait between attempts | 1–60 s; grows with every attempt, up to one minute. Default 3 s. |
+| Resume | Continue interrupted transfers where they stopped. On by default. |
 | Show hidden files | Shows names starting with `.`. |
+| Close button | *Keep running in the system tray*: closing the window hides it while transfers continue. Asked the first time you close the window. |
+| Links (Windows) | Registers Transfera for `sftp://`, `scp://`, `ftp://`, `ftps://` links. |
 | Theme (sidebar ◐) | Follow system → Light → Dark. |
 | Language (sidebar IT/EN) | Applied immediately. |
+
+## System tray
+
+With *Keep running in the system tray* enabled, closing the window hides Transfera instead of
+quitting: transfers keep running and the tray icon's tooltip shows how many are in progress.
+Click the tray icon (or choose *Show Transfera*) to bring the window back; the tray menu also
+pauses/resumes the queue and quits. On Linux the tray needs a StatusNotifier host (KDE Plasma,
+or GNOME with the *AppIndicator* extension); without one, launching Transfera again shows the
+hidden window.
+
+## Small windows
+
+Transfera adapts to the window size: below about 1000 px the sidebar becomes a rail of site
+avatars (hover for the name, right-click for the menu), and when two panes no longer fit a
+*This computer | Remote* switch shows one pane at a time. Upload/Download buttons, the context
+menu and double-click keep working in single-pane mode.
 
 ## Troubleshooting
 
@@ -117,4 +195,7 @@ whole content after confirmation. Shortcuts: **F2** rename, **Delete** delete, *
 | S3 `SignatureDoesNotMatch` | Wrong secret key or region; enable path-style URLs for MinIO. |
 | Linux: password not remembered | A Secret Service provider (GNOME Keyring, KWallet) must be running. |
 | SFTP "host key has changed" after reinstalling a server | Remove the `host:port` line from `known_hosts` in the config folder. |
+| SCP: "the server does not allow shell commands" | The account is SFTP-only (e.g. `ForceCommand internal-sftp`): use SFTP. |
+| The remote folder shows an error after a network change | Click **Retry**: Transfera reconnects and reopens the same folder. |
+| A download restarts from zero instead of resuming | The remote file changed since the first attempt, *Resume* is off, or the protocol cannot resume uploads (WebDAV, S3). |
 | Something else | Run from a terminal with `RUST_LOG=debug` and open an issue with the log. |

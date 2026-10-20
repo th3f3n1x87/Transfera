@@ -30,16 +30,21 @@ pub enum AppEvent {
         site: Site,
         error: Error,
     },
+    /// Result of re-opening the current site after the connection dropped.
+    Reconnected {
+        session: u64,
+        result: Result<Connection, Error>,
+    },
     Listed {
         side: Side,
         token: u64,
         path: String,
-        result: Result<Vec<Entry>, String>,
+        result: Result<Vec<Entry>, Error>,
     },
     OpFinished {
         side: Side,
         message: String,
-        error: Option<String>,
+        error: Option<Error>,
     },
     Transfer(TransferEvent),
 }
@@ -65,7 +70,11 @@ impl Bridge {
         let (ttx, mut trx) = tokio::sync::mpsc::unbounded_channel();
         let transfers = {
             let _guard = rt.enter();
-            TransferManager::new(concurrency, ttx)
+            TransferManager::with_journal(
+                concurrency,
+                ttx,
+                Some(TransferManager::default_journal_path()),
+            )
         };
         // Forward transfer events to the UI channel and wake the UI.
         let fwd_tx = tx.clone();

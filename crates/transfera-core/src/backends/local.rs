@@ -1,10 +1,11 @@
 //! Local file-system backend (left pane, tests, local-to-local copies).
 
+use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 use crate::vfs::{Entry, EntryKind, RemoteFs, Sink, Source};
 use crate::{Error, Protocol, Result};
@@ -130,6 +131,41 @@ impl RemoteFs for LocalFs {
 
     async fn upload(&self, path: &str, source: Source<'_>, _size: u64) -> Result<u64> {
         let mut file = tokio::fs::File::create(path).await?;
+        let n = tokio::io::copy(source, &mut file).await?;
+        file.flush().await?;
+        file.sync_all().await.ok();
+        Ok(n)
+    }
+
+    fn can_resume_download(&self) -> bool {
+        true
+    }
+
+    fn can_resume_upload(&self) -> bool {
+        true
+    }
+
+    async fn download_from(&self, path: &str, offset: u64, sink: Sink<'_>) -> Result<u64> {
+        let mut file = tokio::fs::File::open(path).await?;
+        file.seek(SeekFrom::Start(offset)).await?;
+        let n = tokio::io::copy(&mut file, sink).await?;
+        sink.flush().await?;
+        Ok(n)
+    }
+
+    async fn upload_from(
+        &self,
+        path: &str,
+        offset: u64,
+        source: Source<'_>,
+        size: u64,
+    ) -> Result<u64> {
+        if offset == 0 {
+            return self.upload(path, source, size).await;
+        }
+        let mut file = tokio::fs::OpenOptions::new().write(true).open(path).await?;
+        file.set_len(offset).await?;
+        file.seek(SeekFrom::Start(offset)).await?;
         let n = tokio::io::copy(source, &mut file).await?;
         file.flush().await?;
         file.sync_all().await.ok();

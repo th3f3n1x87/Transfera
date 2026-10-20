@@ -1,5 +1,6 @@
 //! Saved connection profiles ("sites") and their TOML persistence.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,7 @@ use crate::{Error, Result};
 pub enum Protocol {
     #[default]
     Sftp,
+    Scp,
     Ftp,
     Ftps,
     WebDav,
@@ -22,8 +24,9 @@ pub enum Protocol {
 
 impl Protocol {
     /// Protocols a user can pick in the UI.
-    pub const REMOTE: [Protocol; 5] = [
+    pub const REMOTE: [Protocol; 6] = [
         Protocol::Sftp,
+        Protocol::Scp,
         Protocol::Ftp,
         Protocol::Ftps,
         Protocol::WebDav,
@@ -32,7 +35,7 @@ impl Protocol {
 
     pub fn default_port(self) -> u16 {
         match self {
-            Protocol::Sftp => 22,
+            Protocol::Sftp | Protocol::Scp => 22,
             Protocol::Ftp | Protocol::Ftps => 21,
             Protocol::WebDav | Protocol::S3 => 443,
             Protocol::Local => 0,
@@ -42,6 +45,7 @@ impl Protocol {
     pub fn label(self) -> &'static str {
         match self {
             Protocol::Sftp => "SFTP",
+            Protocol::Scp => "SCP",
             Protocol::Ftp => "FTP",
             Protocol::Ftps => "FTPS",
             Protocol::WebDav => "WebDAV",
@@ -54,6 +58,7 @@ impl Protocol {
     pub fn scheme(self) -> &'static str {
         match self {
             Protocol::Sftp => "sftp",
+            Protocol::Scp => "scp",
             Protocol::Ftp => "ftp",
             Protocol::Ftps => "ftps",
             Protocol::WebDav => "webdav",
@@ -86,7 +91,7 @@ pub struct Site {
     pub group: String,
     /// Accent colour index for the sidebar avatar.
     pub color: u8,
-    /// SFTP: path to a private key (OpenSSH/PEM). Empty = password auth.
+    /// SFTP/SCP: path to a private key (OpenSSH/PEM). Empty = password auth.
     pub key_path: String,
     /// FTP: use passive mode (recommended behind NAT).
     pub passive: bool,
@@ -209,6 +214,7 @@ impl Site {
             Some((scheme, rest)) => {
                 let p = match scheme.to_ascii_lowercase().as_str() {
                     "sftp" | "ssh" => Protocol::Sftp,
+                    "scp" => Protocol::Scp,
                     "ftp" => Protocol::Ftp,
                     "ftps" => Protocol::Ftps,
                     "webdav" | "dav" | "http" | "https" | "davs" | "webdavs" => Protocol::WebDav,
@@ -265,8 +271,89 @@ impl Site {
 /// On-disk collection of sites (`sites.toml`).
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct SiteStore {
+    /// Groups created explicitly (they exist even while empty). Groups used by sites are
+    /// implicit; see [`SiteStore::group_names`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
     #[serde(default, rename = "site")]
     pub sites: Vec<Site>,
+}
+
+/// Sites read from an export file, with their passwords when the file included them.
+#[derive(Debug, Default, Clone)]
+pub struct SiteExport {
+    pub groups: Vec<String>,
+    /// [`Site::password`] holds the exported secret, if any.
+    pub sites: Vec<Site>,
+}
+
+/// What [`SiteStore::merge`] did.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ImportReport {
+    /// Newly added sites (with their imported passwords, to be stored in the keychain).
+    pub added: Vec<Site>,
+    /// Sites already present unchanged.
+    pub unchanged: usize,
+}
+
+/// Version tag written into export files.
+const EXPORT_VERSION: u32 = 1;
+
+/// On-disk layout of an export file. Unlike `sites.toml` it may carry passwords.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct ExportFile {
+    #[serde(default)]
+    transfera_export: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<String>,
+    /// Site id -> secret, only when the user chose to include passwords.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    passwords: BTreeMap<String, String>,
+    #[serde(default, rename = "site")]
+    sites: Vec<Site>,
+}
+
+/// Serialises `sites` (and `groups`) into a portable TOML document. Passwords are written in
+/// clear text, and only when `include_passwords` is set.
+pub fn export_sites(groups: &[String], sites: &[Site], include_passwords: bool) -> Result<String> {
+    let passwords = if include_passwords {
+        sites
+            .iter()
+            .filter_map(|s| Some((s.id.to_string(), s.password.clone()?)))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+    let file = ExportFile {
+        transfera_export: EXPORT_VERSION,
+        groups: groups.to_vec(),
+        passwords,
+        sites: sites.to_vec(),
+    };
+    let body = toml::to_string_pretty(&file).map_err(|e| Error::Config(e.to_string()))?;
+    Ok(format!(
+        "# Transfera sites export\n# Keep this file private if it contains passwords.\n\n{body}"
+    ))
+}
+
+/// Reads an export file (or a plain `sites.toml`).
+pub fn import_sites(text: &str) -> Result<SiteExport> {
+    let file: ExportFile =
+        toml::from_str(text).map_err(|e| Error::Config(format!("not a Transfera export: {e}")))?;
+    if file.transfera_export > EXPORT_VERSION {
+        return Err(Error::Config(format!(
+            "export format v{} is newer than this version of Transfera",
+            file.transfera_export
+        )));
+    }
+    let mut sites = file.sites;
+    for site in &mut sites {
+        site.password = file.passwords.get(&site.id.to_string()).cloned();
+    }
+    Ok(SiteExport {
+        groups: file.groups,
+        sites,
+    })
 }
 
 impl SiteStore {
@@ -310,6 +397,82 @@ impl SiteStore {
     pub fn get(&self, id: Uuid) -> Option<&Site> {
         self.sites.iter().find(|s| s.id == id)
     }
+
+    /// Every group (explicit or used by a site), sorted case-insensitively.
+    pub fn group_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .groups
+            .iter()
+            .chain(self.sites.iter().map(|s| &s.group))
+            .map(|g| g.trim().to_owned())
+            .filter(|g| !g.is_empty())
+            .collect();
+        names.sort_by_key(|g| g.to_lowercase());
+        names.dedup();
+        names
+    }
+
+    /// Creates an (initially empty) group. Returns `false` if it already exists.
+    pub fn add_group(&mut self, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() || self.group_names().iter().any(|g| g == name) {
+            return false;
+        }
+        self.groups.push(name.to_owned());
+        true
+    }
+
+    /// Renames a group, moving its sites. Renaming onto an existing group merges the two.
+    pub fn rename_group(&mut self, old: &str, new: &str) {
+        let new = new.trim();
+        if new.is_empty() || old == new {
+            return;
+        }
+        for site in self.sites.iter_mut().filter(|s| s.group == old) {
+            site.group = new.to_owned();
+        }
+        self.groups.retain(|g| g != old && g != new);
+        self.groups.push(new.to_owned());
+    }
+
+    /// Deletes a group; its sites stay, ungrouped.
+    pub fn remove_group(&mut self, name: &str) {
+        self.groups.retain(|g| g != name);
+        for site in self.sites.iter_mut().filter(|s| s.group == name) {
+            site.group.clear();
+        }
+    }
+
+    /// Moves a site into `group` (empty = ungrouped).
+    pub fn set_group(&mut self, id: Uuid, group: &str) {
+        if let Some(site) = self.sites.iter_mut().find(|s| s.id == id) {
+            site.group = group.trim().to_owned();
+        }
+    }
+
+    /// Adds imported sites. A site whose id already exists is skipped when identical and
+    /// added as a copy (with a new id) otherwise, so nothing local is ever overwritten.
+    pub fn merge(&mut self, import: SiteExport) -> ImportReport {
+        let mut report = ImportReport::default();
+        for g in import.groups {
+            self.add_group(&g);
+        }
+        for mut site in import.sites {
+            let password = site.password.take();
+            match self.get(site.id) {
+                Some(existing) if *existing == site => {
+                    report.unchanged += 1;
+                    continue;
+                }
+                Some(_) => site.id = Uuid::new_v4(),
+                None => {}
+            }
+            self.sites.push(site.clone());
+            site.password = password;
+            report.added.push(site);
+        }
+        report
+    }
 }
 
 #[cfg(test)]
@@ -324,6 +487,12 @@ mod tests {
         assert_eq!(s.host, "example.com");
         assert_eq!(s.port, 2222);
         assert_eq!(s.initial_path, "/var/www");
+
+        let s = Site::parse_url("scp://root@10.0.0.5").unwrap();
+        assert_eq!(
+            (s.protocol, s.port, s.username.as_str()),
+            (Protocol::Scp, 22, "root")
+        );
 
         let s = Site::parse_url("example.org").unwrap();
         assert_eq!((s.protocol, s.port), (Protocol::Sftp, 22));
@@ -374,6 +543,87 @@ mod tests {
         assert_eq!(store.get(site.id).unwrap().name, "Renamed");
         assert!(store.remove(site.id).is_some());
         assert!(store.sites.is_empty());
+    }
+
+    #[test]
+    fn group_management() {
+        let mut store = SiteStore::default();
+        let mut a = Site::new(Protocol::Ftp, "a");
+        a.group = "Work".into();
+        let b = Site::new(Protocol::Ftp, "b");
+        store.upsert(a.clone());
+        store.upsert(b.clone());
+        assert!(store.add_group("Home"));
+        assert!(!store.add_group("Work"));
+        assert!(!store.add_group("  "));
+        assert_eq!(store.group_names(), ["Home", "Work"]);
+
+        store.set_group(b.id, "Home");
+        store.rename_group("Home", "Family");
+        assert_eq!(store.get(b.id).unwrap().group, "Family");
+        assert_eq!(store.group_names(), ["Family", "Work"]);
+
+        // Renaming onto an existing group merges them.
+        store.rename_group("Family", "Work");
+        assert_eq!(store.group_names(), ["Work"]);
+        assert!(store.sites.iter().all(|s| s.group == "Work"));
+
+        store.remove_group("Work");
+        assert!(store.group_names().is_empty());
+        assert_eq!(store.sites.len(), 2);
+        assert!(store.sites.iter().all(|s| s.group.is_empty()));
+
+        // Explicit (empty) groups survive a save/load cycle.
+        store.add_group("Empty");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sites.toml");
+        store.save(&path).unwrap();
+        assert_eq!(SiteStore::load(&path).unwrap().group_names(), ["Empty"]);
+    }
+
+    #[test]
+    fn export_import_roundtrip() {
+        let mut a = Site::new(Protocol::Sftp, "a.example.com");
+        a.name = "A".into();
+        a.group = "Prod".into();
+        a.password = Some("pw-a".into());
+        let b = Site::new(Protocol::S3, "");
+        let groups = vec!["Prod".to_string(), "Empty".to_string()];
+
+        let without = export_sites(&groups, &[a.clone(), b.clone()], false).unwrap();
+        assert!(!without.contains("pw-a"));
+        let with = export_sites(&groups, &[a.clone(), b.clone()], true).unwrap();
+        assert!(with.contains("pw-a"));
+
+        let parsed = import_sites(&with).unwrap();
+        assert_eq!(parsed.groups, groups);
+        assert_eq!(parsed.sites.len(), 2);
+        assert_eq!(parsed.sites[0].password.as_deref(), Some("pw-a"));
+        assert_eq!(parsed.sites[1].password, None);
+
+        // Merge: identical sites are skipped, changed ones are added as copies.
+        let mut store = SiteStore::default();
+        let mut stored_a = a.clone();
+        stored_a.password = None;
+        store.upsert(stored_a);
+        let mut changed_b = b.clone();
+        changed_b.name = "B".into();
+        store.upsert(changed_b);
+        let report = store.merge(parsed);
+        assert_eq!(report.unchanged, 1);
+        assert_eq!(report.added.len(), 1);
+        assert_ne!(report.added[0].id, b.id);
+        assert_eq!(store.sites.len(), 3);
+        assert_eq!(store.group_names(), ["Empty", "Prod"]);
+
+        // A plain sites.toml is accepted too; garbage and future versions are not.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sites.toml");
+        store.save(&path).unwrap();
+        let plain = import_sites(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(plain.sites.len(), 3);
+        assert!(import_sites("site = 3").is_err());
+        assert!(import_sites("transfera_export = 99").is_err());
     }
 
     #[test]

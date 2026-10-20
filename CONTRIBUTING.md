@@ -39,6 +39,12 @@ docker run -d -p 2222:22 atmoz/sftp test:test:::upload
 TRANSFERA_TEST_SFTP=test:test@127.0.0.1:2222/upload \
   cargo test -p transfera-core --test backends -- sftp
 
+# SCP needs an account with a shell (atmoz/sftp is SFTP-only)
+docker run -d -p 2223:2222 -e PASSWORD_ACCESS=true -e USER_NAME=test -e USER_PASSWORD=test \
+  lscr.io/linuxserver/openssh-server:latest
+TRANSFERA_TEST_SCP=test:test@127.0.0.1:2223 \
+  cargo test -p transfera-core --test backends -- scp
+
 # optional: real S3-compatible service (bucket must exist)
 TRANSFERA_TEST_S3=ACCESS:SECRET@s3.example.com:443/my-bucket \
   cargo test -p transfera-core --test backends -- s3_external

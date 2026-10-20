@@ -66,26 +66,33 @@ jobs:
         run: cargo test --workspace --locked
 
   # FTP, WebDAV and S3 run against embedded servers in the `test` job on every OS.
-  # SFTP needs a real OpenSSH server, provided here by a container.
+  # SFTP and SCP need a real OpenSSH server, provided here by containers: atmoz/sftp is
+  # SFTP-only (chroot, no shell), SCP needs an account with a shell and the scp binary.
   integration:
-    name: Integration (SFTP container)
+    name: Integration (SFTP + SCP containers)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Start OpenSSH SFTP container
-        run: docker run -d --name sftp -p 2222:22 atmoz/sftp test:test:::upload
+      - name: Start OpenSSH containers
+        run: |
+          docker run -d --name sftp -p 2222:22 atmoz/sftp test:test:::upload
+          docker run -d --name scp -p 2223:2222 -e PASSWORD_ACCESS=true \
+            -e USER_NAME=test -e USER_PASSWORD=test lscr.io/linuxserver/openssh-server:latest
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build tests
         run: cargo test -p transfera-core --test backends --locked --no-run
-      - name: Wait for SFTP
+      - name: Wait for the SSH servers
         run: |
-          for i in $(seq 1 30); do
-            nc -z 127.0.0.1 2222 && break
-            sleep 2
+          for port in 2222 2223; do
+            for i in $(seq 1 30); do
+              nc -z 127.0.0.1 $port && break
+              sleep 2
+            done
           done
-          sleep 2
-      - name: SFTP conformance
+          sleep 5
+      - name: SFTP and SCP conformance
         env:
           TRANSFERA_TEST_SFTP: test:test@127.0.0.1:2222/upload
-        run: cargo test -p transfera-core --test backends --locked -- sftp --nocapture
+          TRANSFERA_TEST_SCP: test:test@127.0.0.1:2223
+        run: cargo test -p transfera-core --test backends --locked -- sftp scp --nocapture

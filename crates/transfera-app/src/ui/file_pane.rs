@@ -65,7 +65,14 @@ pub struct Pane {
     forward: Vec<String>,
     /// Remote pane: a connection attempt is running.
     pub connecting: bool,
+    /// Narrow pane: the filter field is shown on its own row.
+    search_open: bool,
+    /// Focus the filter field on the next frame.
+    search_focus: bool,
 }
+
+/// Pane width under which the header compacts (filter behind an icon).
+const NARROW: f32 = 470.0;
 
 impl Pane {
     pub fn new(side: Side) -> Self {
@@ -88,6 +95,8 @@ impl Pane {
             back: Vec::new(),
             forward: Vec::new(),
             connecting: false,
+            search_open: false,
+            search_focus: false,
         }
     }
 
@@ -190,6 +199,26 @@ impl Pane {
     }
 
     fn header(&mut self, ui: &mut Ui, p: &Palette, actions: &mut Vec<PaneAction>) {
+        let title = if self.title.is_empty() {
+            match self.side {
+                Side::Local => t!("pane.local").to_string(),
+                Side::Remote => t!("pane.remote").to_string(),
+            }
+        } else {
+            self.title.clone()
+        };
+        // Width budget: icon, title, badge and five navigation buttons are fixed; the filter
+        // field takes what is left and turns into an icon when that is too little.
+        let title_natural = ui
+            .painter()
+            .layout_no_wrap(title.clone(), theme::semibold(14.5), p.text)
+            .size()
+            .x;
+        let inner = ui.available_width() - 24.0;
+        let fixed = 30.0 + if self.protocol.is_some() { 60.0 } else { 0.0 } + 5.0 * 38.0;
+        let room = inner - fixed - title_natural - 16.0;
+        let narrow = room < 110.0 || inner < NARROW;
+        let search_w = (room - 50.0).clamp(60.0, 160.0);
         egui::Frame::new()
             .inner_margin(egui::Margin {
                 left: 14,
@@ -205,15 +234,17 @@ impl Pane {
                         Side::Remote => (icons::CLOUD, p.text_faint),
                     };
                     ui.label(RichText::new(icon).size(18.0).color(color));
-                    let title = if self.title.is_empty() {
-                        match self.side {
-                            Side::Local => t!("pane.local").to_string(),
-                            Side::Remote => t!("pane.remote").to_string(),
-                        }
-                    } else {
-                        self.title.clone()
-                    };
-                    ui.label(RichText::new(title).font(theme::semibold(14.5)));
+                    let right = 5.0 * 38.0 + if narrow { 38.0 } else { search_w + 50.0 };
+                    let badge_w = if self.protocol.is_some() { 60.0 } else { 0.0 };
+                    let title_w = (ui.available_width() - right - badge_w).max(24.0);
+                    ui.scope(|ui| {
+                        ui.set_max_width(title_w);
+                        ui.add(
+                            egui::Label::new(RichText::new(&title).font(theme::semibold(14.5)))
+                                .truncate(),
+                        )
+                        .on_hover_text(&title);
+                    });
                     if let Some(proto) = self.protocol {
                         theme::badge(ui, proto.label(), p.accent);
                     }
@@ -281,10 +312,38 @@ impl Pane {
                             self.forward.push(self.path.clone());
                             self.path_after_history(prev, actions);
                         }
-                        ui.add_space(4.0);
-                        search_box(ui, p, &mut self.filter, enabled);
+                        if narrow {
+                            let active = self.search_open || !self.filter.is_empty();
+                            let icon = if active {
+                                icons::X
+                            } else {
+                                icons::MAGNIFYING_GLASS
+                            };
+                            if theme::icon_button(ui, p, icon, &t!("pane.filter"), enabled)
+                                .clicked()
+                            {
+                                if active {
+                                    self.filter.clear();
+                                    self.search_open = false;
+                                } else {
+                                    self.search_open = true;
+                                    self.search_focus = true;
+                                }
+                            }
+                        } else {
+                            ui.add_space(4.0);
+                            search_box(ui, p, &mut self.filter, enabled, search_w, false);
+                        }
                     });
                 });
+                // Narrow panes show the filter on a row of its own.
+                if narrow && (self.search_open || !self.filter.is_empty()) {
+                    ui.add_space(4.0);
+                    let w = ui.available_width() - 8.0;
+                    let focus = std::mem::take(&mut self.search_focus);
+                    let enabled = self.is_connected();
+                    search_box(ui, p, &mut self.filter, enabled, w - 60.0, focus);
+                }
             });
     }
 
@@ -457,21 +516,33 @@ impl Pane {
             return;
         }
 
-        let show_perms =
-            self.side == Side::Remote && visible.iter().any(|e| e.permissions.is_some());
+        let width = ui.available_width();
+        let show_modified = width >= 420.0;
+        let show_perms = width >= 680.0
+            && self.side == Side::Remote
+            && visible.iter().any(|e| e.permissions.is_some());
         let row_h = 30.0;
         let mut header_clicked: Option<SortKey> = None;
+        // The name column is not resizable: it always takes what the other columns leave, so
+        // the table never grows wider than the pane (egui keeps resized widths otherwise).
         let mut table = TableBuilder::new(ui)
             .id_salt(("pane-table", self.side as u8))
             .striped(false)
             .resizable(true)
             .sense(Sense::click_and_drag())
             .cell_layout(Layout::left_to_right(Align::Center))
-            .column(Column::remainder().at_least(160.0).clip(true))
-            .column(Column::initial(84.0).at_least(60.0))
-            .column(Column::initial(128.0).at_least(80.0));
+            .column(
+                Column::remainder()
+                    .at_least(110.0)
+                    .clip(true)
+                    .resizable(false),
+            )
+            .column(Column::initial(84.0).range(60.0..=160.0));
+        if show_modified {
+            table = table.column(Column::initial(128.0).range(80.0..=220.0));
+        }
         if show_perms {
-            table = table.column(Column::initial(88.0).at_least(60.0));
+            table = table.column(Column::initial(88.0).range(60.0..=140.0));
         }
         let sort = self.sort;
         table
@@ -500,7 +571,10 @@ impl Pane {
                 };
                 header.col(|ui| col(ui, Some(SortKey::Name), t!("col.name").to_string()));
                 header.col(|ui| col(ui, Some(SortKey::Size), t!("col.size").to_string()));
-                header.col(|ui| col(ui, Some(SortKey::Modified), t!("col.modified").to_string()));
+                if show_modified {
+                    header
+                        .col(|ui| col(ui, Some(SortKey::Modified), t!("col.modified").to_string()));
+                }
                 if show_perms {
                     header.col(|ui| col(ui, None, t!("col.permissions").to_string()));
                 }
@@ -531,14 +605,16 @@ impl Pane {
                         };
                         ui.label(RichText::new(s).color(p.text_muted).size(12.5));
                     });
-                    row.col(|ui| {
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new(format::date(entry.modified))
-                                .color(p.text_muted)
-                                .size(12.5),
-                        );
-                    });
+                    if show_modified {
+                        row.col(|ui| {
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(format::date(entry.modified))
+                                    .color(p.text_muted)
+                                    .size(12.5),
+                            );
+                        });
+                    }
                     if show_perms {
                         row.col(|ui| {
                             ui.add_space(6.0);
@@ -740,7 +816,16 @@ impl Pane {
                             )
                             .to_string()
                         };
-                        ui.label(RichText::new(text).size(12.0).color(p.text_muted));
+                        let button_w = 130.0;
+                        ui.scope(|ui| {
+                            ui.set_max_width((ui.available_width() - button_w).max(40.0));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(text).size(12.0).color(p.text_muted),
+                                )
+                                .truncate(),
+                            );
+                        });
                         if self.loading {
                             ui.add(egui::Spinner::new().size(12.0).color(p.text_faint));
                         }
@@ -776,8 +861,12 @@ impl Pane {
 
         // Rows dragged from the other pane.
         if let Some(payload) = egui::DragAndDrop::payload::<DragRows>(&ctx) {
+            // Only a drag that really started outside this pane can drop here.
+            let from_outside = ctx
+                .input(|i| i.pointer.press_origin())
+                .is_some_and(|origin| !rect.contains(origin));
             if payload.from != self.side && self.is_connected() {
-                if inside {
+                if inside && from_outside {
                     drop_highlight(ui, p, rect, &t!("pane.drop_here"));
                     if ctx.input(|i| i.pointer.any_released())
                         && let Some(rows) = egui::DragAndDrop::take_payload::<DragRows>(&ctx)
@@ -918,7 +1007,7 @@ fn crumbs_for(side: Side, path: &str) -> Vec<(String, String)> {
     out
 }
 
-fn search_box(ui: &mut Ui, p: &Palette, text: &mut String, enabled: bool) {
+fn search_box(ui: &mut Ui, p: &Palette, text: &mut String, enabled: bool, width: f32, focus: bool) {
     let frame = egui::Frame::new()
         .fill(p.surface_alt)
         .stroke(Stroke::new(1.0, p.border))
@@ -928,13 +1017,16 @@ fn search_box(ui: &mut Ui, p: &Palette, text: &mut String, enabled: bool) {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.label(RichText::new(icons::MAGNIFYING_GLASS).color(p.text_faint));
-            ui.add_enabled(
+            let resp = ui.add_enabled(
                 enabled,
                 egui::TextEdit::singleline(text)
                     .frame(egui::Frame::NONE)
                     .hint_text(t!("pane.filter"))
-                    .desired_width(110.0),
+                    .desired_width(width.max(40.0)),
             );
+            if focus {
+                resp.request_focus();
+            }
             if !text.is_empty()
                 && ui
                     .add(

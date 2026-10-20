@@ -51,6 +51,21 @@ dialog:
   n_items: "%{n} items"
   new_folder: New folder
   rename: Rename
+  close_title: Keep Transfera running?
+  close_body: Transfera can keep running in the system tray so transfers continue in the background. Click its tray icon to bring the window back. You can change this later in Settings.
+  close_to_tray: Keep running in the tray
+  close_quit: Quit
+  new_group: New group
+  rename_group: Rename group
+  group_name: Group name
+  delete_group: Delete group?
+  delete_group_body: "The group is removed; its %{n} site(s) stay, without a group."
+  export_title: Export sites
+  export_subtitle: "%{n} sites with their groups, to import on another computer"
+  export_passwords: Include passwords
+  export_passwords_warning: Passwords are written in plain text. Keep the file private and delete it once imported.
+  export_save: Export…
+  export_filter: Transfera sites
 
 hostkey:
   title: Verify the server's identity
@@ -78,6 +93,14 @@ log:
   deleted_one: "Deleted 1 item"
   hostkey_trusted: "Trusted host key for %{host}"
   hostkey_mismatch: "Host key mismatch for %{host}: connection refused"
+  resumed: "Resuming %{name} from %{size}"
+  retrying: "%{name}: %{error} — retrying (attempt %{attempt} of %{max})"
+  interrupted: "%{n} transfers were interrupted when Transfera last closed"
+  interrupted_one: "1 transfer was interrupted when Transfera last closed"
+  reconnecting: "Connection lost, reconnecting to %{site}…"
+  reconnected: "Reconnected to %{site}"
+  imported: "Imported %{n} sites from %{file} (%{skipped} already present)"
+  hidden_to_tray: Transfera keeps running in the system tray
 
 pane:
   local: This computer
@@ -100,6 +123,7 @@ pane:
   dragging: "%{n} items"
   dragging_one: "1 item"
   edit_path: Type a path
+  reconnect_failed: "Could not reconnect: %{error}"
 
 policy:
   overwrite: Always overwrite
@@ -113,6 +137,19 @@ settings:
   restart: applies after restart
   overwrite: When a file exists
   hidden: Show hidden files
+  section_transfers: Transfers
+  section_general: General
+  attempts: Attempts per file
+  attempts_hint: How many times a failed transfer is tried automatically (1 = no retry)
+  retry_delay: Wait between attempts
+  retry_delay_hint: Grows with every attempt, up to one minute
+  resume: Resume
+  resume_hint: Continue interrupted transfers where they stopped
+  close_to_tray: Close button
+  close_to_tray_hint: Keep running in the system tray
+  default_app: Links
+  default_app_button: Open sftp://, scp://, ftp:// links with Transfera
+  default_app_hint: Windows then asks you to confirm Transfera as the default app.
 
 sidebar:
   sites: Sites
@@ -123,6 +160,15 @@ sidebar:
   theme_system: "Theme: follow system"
   theme_light: "Theme: light"
   theme_dark: "Theme: dark"
+  more: More
+  new_group: New group
+  import: Import sites…
+  export: Export sites…
+  new_site_here: New site in this group
+  rename_group: Rename group
+  delete_group: Delete group
+  move_to: Move to group
+  no_group: No group
 
 site:
   new_title: New site
@@ -153,15 +199,21 @@ site:
   path_style: Path-style URLs (MinIO, self-hosted)
   no_advanced: No advanced options for this protocol.
   save_connect: Save & connect
+  pick_group: Choose an existing group
 
 toast:
   connected: "Connected to %{site}"
   copied: Path copied to clipboard
   queued: "%{n} items added to the queue"
   queued_one: "1 item added to the queue"
-  retry_needs_site: "Connect to %{site} to retry this transfer"
   settings_saved: Settings saved
   site_saved: "Site “%{site}” saved"
+  exported: "Exported %{n} sites to %{file}"
+  imported: "Imported %{n} sites (%{skipped} already present)"
+  imported_one: "Imported 1 site (%{skipped} already present)"
+  import_failed: "Import failed: %{error}"
+  group_exists: "The group “%{group}” already exists"
+  protocols_registered: Transfera is registered for sftp://, scp://, ftp:// and ftps:// links
 
 transfers:
   queue: Queue
@@ -182,3 +234,18 @@ transfers:
   empty_done: Completed transfers will appear here.
   empty_failed: No failed transfers. 🎉
   empty_log: No activity yet.
+  retry_all: Retry all failed
+  retrying: "Retrying in %{secs}s (attempt %{attempt}/%{max})"
+  resumed_hint: "Resumed: %{size} were already transferred"
+  interrupted: "%{n} transfers were interrupted last time."
+  interrupted_one: "1 transfer was interrupted last time."
+  resume_interrupted: Resume
+  discard_interrupted: Discard
+  collapse: Collapse
+  expand: Expand
+
+tray:
+  show: Show Transfera
+  quit: Quit
+  tooltip_active: "Transfera — %{n} transfers in progress"
+  tooltip_paused: "Transfera — %{n} transfers paused"

@@ -30,10 +30,16 @@ fn map_err(e: FtpError) -> Error {
         FtpError::SecureError(s) => Error::Connection(format!("TLS: {s}")),
         FtpError::UnexpectedResponse(resp) => {
             let body = String::from_utf8_lossy(&resp.body).trim().to_owned();
+            let code = resp.status.code();
             match resp.status {
                 Status::NotLoggedIn => Error::Auth(body),
                 Status::FileUnavailable => Error::NotFound(body),
-                _ => Error::Protocol(format!("{} {}", resp.status.code(), body)),
+                // 421 service closing, 425/426 data connection problems, 450/451 transient
+                // local errors: all worth retrying on a fresh connection.
+                _ if matches!(code, 421 | 425 | 426 | 450 | 451) => {
+                    Error::Connection(format!("{code} {body}"))
+                }
+                _ => Error::Protocol(format!("{code} {body}")),
             }
         }
         other => Error::Protocol(other.to_string()),
@@ -277,6 +283,54 @@ impl RemoteFs for FtpFs {
         let mut s = self.stream.lock().await;
         let mut data = s
             .put_with_stream(path::normalize(p))
+            .await
+            .map_err(map_err)?;
+        let copied = tokio::io::copy(source, &mut data).await;
+        let finished = data.finish().await;
+        let n = copied?;
+        finished.map_err(map_err)?;
+        Ok(n)
+    }
+
+    fn can_resume_download(&self) -> bool {
+        true
+    }
+
+    fn can_resume_upload(&self) -> bool {
+        true
+    }
+
+    async fn download_from(&self, p: &str, offset: u64, sink: Sink<'_>) -> Result<u64> {
+        let mut s = self.stream.lock().await;
+        let offset = usize::try_from(offset)
+            .map_err(|_| Error::Unsupported("offset too large for this platform".into()))?;
+        s.resume_transfer(offset).await.map_err(map_err)?;
+        let mut data = s
+            .retr_as_stream(path::normalize(p))
+            .await
+            .map_err(map_err)?;
+        let copied = tokio::io::copy(&mut data, sink).await;
+        let finished = data.finish().await;
+        let n = copied?;
+        finished.map_err(map_err)?;
+        sink.flush().await?;
+        Ok(n)
+    }
+
+    async fn upload_from(
+        &self,
+        p: &str,
+        offset: u64,
+        source: Source<'_>,
+        size: u64,
+    ) -> Result<u64> {
+        if offset == 0 {
+            return self.upload(p, source, size).await;
+        }
+        // APPE is far more widely supported than REST + STOR.
+        let mut s = self.stream.lock().await;
+        let mut data = s
+            .append_with_stream(path::normalize(p))
             .await
             .map_err(map_err)?;
         let copied = tokio::io::copy(source, &mut data).await;

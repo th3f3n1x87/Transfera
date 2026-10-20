@@ -24,9 +24,25 @@ Releases are fully automated by `.github/workflows/release.yml` and triggered by
    - builds release binaries for `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`
      (Ubuntu 22.04 → glibc 2.35), `aarch64-apple-darwin` and `x86_64-apple-darwin`,
    - packages `.zip` (Windows) / `.tar.gz` (Linux, macOS `Transfera.app`),
+   - builds installers with `cargo-packager`: NSIS `-setup.exe` (Windows), `.deb` + `.AppImage`
+     (Linux), `.dmg` (macOS; the link-scheme table is removed for macOS, see the comment in
+     `crates/transfera-app/Cargo.toml`),
    - computes `SHA256SUMS`,
    - creates the GitHub Release with the changelog section as body.
 7. Check the result: `gh release view vX.Y.Z`.
+
+## Building installers locally
+
+```sh
+cargo install cargo-packager --locked
+cargo packager --release -p transfera-app --formats nsis        # Windows
+cargo packager --release -p transfera-app --formats deb,appimage # Linux
+cargo packager --release -p transfera-app --formats app,dmg      # macOS
+```
+
+Output goes to `target/packages/`. The configuration lives in
+`[package.metadata.packager]` of `crates/transfera-app/Cargo.toml`; icons are in
+`packaging/icons/` (regenerate them from `icon.rs` if the logo changes).
 
 ## Re-running a release
 

@@ -16,6 +16,13 @@ use crate::theme::{self, Palette};
 pub enum JobState {
     Queued,
     Running,
+    /// Waiting before attempt `attempt` of `max` after a failure.
+    Retrying {
+        attempt: u32,
+        max: u32,
+        at: Instant,
+        error: String,
+    },
     Done,
     Skipped(String),
     Failed(String),
@@ -24,7 +31,10 @@ pub enum JobState {
 
 impl JobState {
     pub fn is_active(&self) -> bool {
-        matches!(self, JobState::Queued | JobState::Running)
+        matches!(
+            self,
+            JobState::Queued | JobState::Running | JobState::Retrying { .. }
+        )
     }
 }
 
@@ -34,6 +44,8 @@ pub struct Job {
     pub transferred: u64,
     pub total: u64,
     pub speed: f64,
+    /// Bytes that were already on the destination when the transfer continued.
+    pub resumed_from: Option<u64>,
     pub finished: Option<DateTime<Local>>,
 }
 
@@ -63,7 +75,15 @@ pub enum TransferAction {
     Cancel(JobId),
     CancelAll,
     Retry(JobId),
+    RetryAll,
     TogglePause,
+    /// Shrinks the panel to its tab bar (or expands it again).
+    ToggleCollapsed,
+    /// Removes finished jobs; failed ones are forgotten by the engine too.
+    ClearFinished,
+    /// Queue again the jobs interrupted when the app last closed.
+    ResumeInterrupted,
+    DiscardInterrupted,
 }
 
 pub struct TransfersPanel {
@@ -71,6 +91,10 @@ pub struct TransfersPanel {
     pub log: Vec<LogLine>,
     tab: Tab,
     pub paused: bool,
+    /// Jobs from the previous session waiting for the user to resume or discard them.
+    pub interrupted: usize,
+    /// Only the tab bar is shown.
+    pub collapsed: bool,
     last_speed_sample: Option<(Instant, u64)>,
     total_speed: f64,
 }
@@ -82,6 +106,8 @@ impl Default for TransfersPanel {
             log: Vec::new(),
             tab: Tab::Queue,
             paused: false,
+            interrupted: 0,
+            collapsed: false,
             last_speed_sample: None,
             total_speed: 0.0,
         }
@@ -113,6 +139,7 @@ impl TransfersPanel {
                         transferred: 0,
                         total,
                         speed: 0.0,
+                        resumed_from: None,
                         finished: None,
                     },
                 );
@@ -129,9 +156,50 @@ impl TransfersPanel {
                 bytes_per_sec,
             } => {
                 if let Some(j) = self.jobs.get_mut(&id) {
+                    j.state = JobState::Running;
                     j.transferred = transferred;
                     j.total = total;
                     j.speed = bytes_per_sec;
+                }
+            }
+            TransferEvent::Resumed { id, offset } => {
+                if let Some(j) = self.jobs.get_mut(&id) {
+                    j.state = JobState::Running;
+                    j.resumed_from = Some(offset);
+                    j.transferred = offset;
+                    let name = j.info.name.clone();
+                    self.log(
+                        Level::Info,
+                        t!("log.resumed", name = name, size = format::size(offset)),
+                    );
+                }
+            }
+            TransferEvent::Retrying {
+                id,
+                attempt,
+                max_attempts,
+                delay,
+                error,
+            } => {
+                if let Some(j) = self.jobs.get_mut(&id) {
+                    j.state = JobState::Retrying {
+                        attempt,
+                        max: max_attempts,
+                        at: Instant::now() + delay,
+                        error: error.clone(),
+                    };
+                    j.speed = 0.0;
+                    let name = j.info.name.clone();
+                    self.log(
+                        Level::Error,
+                        t!(
+                            "log.retrying",
+                            name = name,
+                            error = error,
+                            attempt = attempt,
+                            max = max_attempts
+                        ),
+                    );
                 }
             }
             TransferEvent::Completed { id, bytes } => {
@@ -198,7 +266,7 @@ impl TransfersPanel {
             .filter(|j| !j.info.is_dir || j.state.is_active())
         {
             match j.state {
-                JobState::Queued | JobState::Running => active += 1,
+                JobState::Queued | JobState::Running | JobState::Retrying { .. } => active += 1,
                 JobState::Done | JobState::Skipped(_) => done += 1,
                 JobState::Failed(_) | JobState::Cancelled => failed += 1,
             }
@@ -222,8 +290,25 @@ impl TransfersPanel {
         self.total_speed
     }
 
-    pub fn clear_finished(&mut self) {
+    /// Drops finished jobs from the list, returning the ids of the failed ones.
+    pub fn clear_finished(&mut self) -> Vec<JobId> {
+        let failed = self
+            .jobs
+            .iter()
+            .filter(|(_, j)| matches!(j.state, JobState::Failed(_)))
+            .map(|(id, _)| *id)
+            .collect();
         self.jobs.retain(|_, j| j.state.is_active());
+        failed
+    }
+
+    /// Failed (retryable) jobs shown in the panel.
+    fn failed_ids(&self) -> Vec<JobId> {
+        self.jobs
+            .iter()
+            .filter(|(_, j)| matches!(j.state, JobState::Failed(_)))
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     pub fn ui(&mut self, ui: &mut Ui, p: &Palette) -> Vec<TransferAction> {
@@ -245,11 +330,13 @@ impl TransfersPanel {
                     bottom: 6,
                 })
                 .show(ui, |ui| {
+                    let compact = ui.available_width() < 640.0;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         self.tab_button(
                             ui,
                             p,
+                            compact,
                             Tab::Queue,
                             icons::ARROWS_LEFT_RIGHT,
                             &t!("transfers.queue"),
@@ -259,6 +346,7 @@ impl TransfersPanel {
                         self.tab_button(
                             ui,
                             p,
+                            compact,
                             Tab::Done,
                             icons::CHECK_CIRCLE,
                             &t!("transfers.done"),
@@ -268,6 +356,7 @@ impl TransfersPanel {
                         self.tab_button(
                             ui,
                             p,
+                            compact,
                             Tab::Failed,
                             icons::WARNING_CIRCLE,
                             &t!("transfers.failed"),
@@ -277,6 +366,7 @@ impl TransfersPanel {
                         self.tab_button(
                             ui,
                             p,
+                            compact,
                             Tab::Log,
                             icons::LIST_BULLETS,
                             &t!("transfers.log"),
@@ -285,6 +375,14 @@ impl TransfersPanel {
                         );
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let (icon, tip) = if self.collapsed {
+                                (icons::CARET_UP, t!("transfers.expand"))
+                            } else {
+                                (icons::CARET_DOWN, t!("transfers.collapse"))
+                            };
+                            if theme::icon_button(ui, p, icon, &tip, true).clicked() {
+                                actions.push(TransferAction::ToggleCollapsed);
+                            }
                             if theme::icon_button(
                                 ui,
                                 p,
@@ -294,7 +392,19 @@ impl TransfersPanel {
                             )
                             .clicked()
                             {
-                                self.clear_finished();
+                                actions.push(TransferAction::ClearFinished);
+                            }
+                            if self.tab == Tab::Failed
+                                && theme::icon_button(
+                                    ui,
+                                    p,
+                                    icons::ARROW_COUNTER_CLOCKWISE,
+                                    &t!("transfers.retry_all"),
+                                    !self.failed_ids().is_empty(),
+                                )
+                                .clicked()
+                            {
+                                actions.push(TransferAction::RetryAll);
                             }
                             if theme::icon_button(
                                 ui,
@@ -333,12 +443,18 @@ impl TransfersPanel {
                         });
                     });
                 });
+            if self.collapsed {
+                return;
+            }
             ui.painter().hline(
                 ui.max_rect().x_range(),
                 ui.cursor().top(),
                 egui::Stroke::new(1.0, p.border),
             );
 
+            if self.interrupted > 0 {
+                self.interrupted_banner(ui, p, &mut actions);
+            }
             ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .stick_to_bottom(self.tab == Tab::Log)
@@ -354,11 +470,48 @@ impl TransfersPanel {
         actions
     }
 
+    fn interrupted_banner(&self, ui: &mut Ui, p: &Palette, actions: &mut Vec<TransferAction>) {
+        egui::Frame::new()
+            .fill(Palette::tint(p.warning, 26))
+            .inner_margin(egui::Margin::symmetric(12, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(icons::CLOCK_COUNTER_CLOCKWISE).color(p.warning));
+                    let key = if self.interrupted == 1 {
+                        "transfers.interrupted_one"
+                    } else {
+                        "transfers.interrupted"
+                    };
+                    ui.label(
+                        RichText::new(t!(key, n = self.interrupted))
+                            .size(12.5)
+                            .color(p.text),
+                    );
+                    if theme::primary_button(
+                        ui,
+                        p,
+                        format!("{}  {}", icons::PLAY, t!("transfers.resume_interrupted")),
+                        true,
+                    )
+                    .clicked()
+                    {
+                        actions.push(TransferAction::ResumeInterrupted);
+                    }
+                    if theme::secondary_button(ui, p, t!("transfers.discard_interrupted")).clicked()
+                    {
+                        actions.push(TransferAction::DiscardInterrupted);
+                    }
+                });
+            });
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn tab_button(
         &mut self,
         ui: &mut Ui,
         p: &Palette,
+        compact: bool,
         tab: Tab,
         icon: &str,
         label: &str,
@@ -366,7 +519,11 @@ impl TransfersPanel {
         color: Color32,
     ) {
         let selected = self.tab == tab;
-        let text = format!("{icon}  {label}");
+        let text = if compact {
+            icon.to_owned()
+        } else {
+            format!("{icon}  {label}")
+        };
         let galley = ui.painter().layout_no_wrap(
             text,
             theme::semibold(12.5),
@@ -397,10 +554,13 @@ impl TransfersPanel {
                 color,
             );
         }
-        if resp
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = if compact {
+            resp.on_hover_text(label)
+        } else {
+            resp
+        };
+        if resp.clicked() {
             self.tab = tab;
         }
     }
@@ -434,7 +594,7 @@ impl TransfersPanel {
         // Running first, then queued, newest finished first in history tabs.
         let mut ordered = filtered;
         if tab == Tab::Queue {
-            ordered.sort_by_key(|j| (j.state != JobState::Running, j.info.id));
+            ordered.sort_by_key(|j| (j.state == JobState::Queued, j.info.id));
         } else {
             ordered.reverse();
         }
@@ -506,9 +666,7 @@ impl TransfersPanel {
                     });
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let retryable =
-                            matches!(job.state, JobState::Failed(_) | JobState::Cancelled)
-                                && !job.info.is_dir;
+                        let retryable = matches!(job.state, JobState::Failed(_));
                         let button = if job.state.is_active() {
                             Some((
                                 icons::X,
@@ -560,14 +718,51 @@ impl TransfersPanel {
                         .color(p.text_muted),
                 );
             }
+            JobState::Retrying {
+                attempt,
+                max,
+                at,
+                error,
+            } => {
+                ui.label(
+                    RichText::new(icons::ARROW_CLOCKWISE)
+                        .color(p.warning)
+                        .size(12.5),
+                );
+                let secs = at
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f32()
+                    .ceil();
+                ui.label(
+                    RichText::new(t!(
+                        "transfers.retrying",
+                        secs = secs as u64,
+                        attempt = attempt,
+                        max = max
+                    ))
+                    .size(11.5)
+                    .color(p.warning),
+                );
+                ui.add(
+                    egui::Label::new(RichText::new(error).size(11.5).color(p.text_faint))
+                        .truncate(),
+                );
+            }
             JobState::Running => {
                 let frac = if job.total > 0 {
                     job.transferred as f32 / job.total as f32
                 } else {
                     0.0
                 };
-                let bar_w = (ui.available_width() - 230.0).clamp(80.0, 420.0);
+                let bar_w = (ui.available_width() - 230.0).clamp(60.0, 420.0);
                 theme::progress_bar(ui, p, frac, bar_w, p.accent);
+                if job.resumed_from.is_some() {
+                    ui.label(RichText::new(icons::ARROW_BEND_DOWN_RIGHT).color(p.success))
+                        .on_hover_text(t!(
+                            "transfers.resumed_hint",
+                            size = format::size(job.resumed_from.unwrap_or(0))
+                        ));
+                }
                 let eta = if job.speed > 0.0 {
                     format::duration((job.total.saturating_sub(job.transferred)) as f64 / job.speed)
                 } else {
@@ -699,7 +894,34 @@ mod tests {
         });
         assert_eq!(panel.counts(), (0, 1, 1));
         assert!(panel.log.iter().any(|l| l.level == Level::Error));
-        panel.clear_finished();
+        assert_eq!(panel.clear_finished(), vec![2]);
         assert!(panel.jobs.is_empty());
+    }
+
+    #[test]
+    fn retrying_and_resumed_jobs_stay_active() {
+        let mut panel = TransfersPanel::default();
+        panel.apply(TransferEvent::Queued(info(1)));
+        panel.apply(TransferEvent::Started { id: 1 });
+        panel.apply(TransferEvent::Retrying {
+            id: 1,
+            attempt: 2,
+            max_attempts: 5,
+            delay: std::time::Duration::from_secs(3),
+            error: "connection reset".into(),
+        });
+        assert!(matches!(
+            panel.jobs[&1].state,
+            JobState::Retrying {
+                attempt: 2,
+                max: 5,
+                ..
+            }
+        ));
+        assert_eq!(panel.counts(), (1, 0, 0));
+        panel.apply(TransferEvent::Resumed { id: 1, offset: 40 });
+        assert_eq!(panel.jobs[&1].state, JobState::Running);
+        assert_eq!(panel.jobs[&1].transferred, 40);
+        assert_eq!(panel.jobs[&1].resumed_from, Some(40));
     }
 }

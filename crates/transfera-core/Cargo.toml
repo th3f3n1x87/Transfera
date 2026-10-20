@@ -9,9 +9,10 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-default = ["ftp", "sftp", "webdav", "s3"]
+default = ["ftp", "sftp", "scp", "webdav", "s3"]
 ftp = ["dep:suppaftp", "dep:rustls", "dep:tokio-rustls", "dep:webpki-roots"]
 sftp = ["dep:russh", "dep:russh-sftp"]
+scp = ["dep:russh"]
 webdav = ["dep:reqwest", "dep:quick-xml", "dep:percent-encoding"]
 s3 = ["dep:rust-s3"]
 

@@ -51,6 +51,21 @@ dialog:
   n_items: "%{n} elementi"
   new_folder: Nuova cartella
   rename: Rinomina
+  close_title: Mantenere Transfera attivo?
+  close_body: Transfera può restare attivo nell'area di notifica così i trasferimenti continuano in background. Fai clic sulla sua icona per riaprire la finestra. Puoi cambiare questa scelta nelle Impostazioni.
+  close_to_tray: Resta nell'area di notifica
+  close_quit: Esci
+  new_group: Nuovo gruppo
+  rename_group: Rinomina gruppo
+  group_name: Nome del gruppo
+  delete_group: Eliminare il gruppo?
+  delete_group_body: "Il gruppo viene rimosso; i suoi %{n} siti restano, senza gruppo."
+  export_title: Esporta siti
+  export_subtitle: "%{n} siti con i loro gruppi, da importare su un altro computer"
+  export_passwords: Includi le password
+  export_passwords_warning: Le password vengono scritte in chiaro. Conserva il file in un posto sicuro ed eliminalo dopo l'importazione.
+  export_save: Esporta…
+  export_filter: Siti Transfera
 
 hostkey:
   title: Verifica l'identità del server
@@ -78,6 +93,14 @@ log:
   deleted_one: "Eliminato 1 elemento"
   hostkey_trusted: "Chiave approvata per %{host}"
   hostkey_mismatch: "Chiave non corrispondente per %{host}: connessione rifiutata"
+  resumed: "Ripresa di %{name} da %{size}"
+  retrying: "%{name}: %{error} — nuovo tentativo (%{attempt} di %{max})"
+  interrupted: "%{n} trasferimenti sono stati interrotti all'ultima chiusura di Transfera"
+  interrupted_one: "1 trasferimento è stato interrotto all'ultima chiusura di Transfera"
+  reconnecting: "Connessione persa, riconnessione a %{site}…"
+  reconnected: "Riconnesso a %{site}"
+  imported: "Importati %{n} siti da %{file} (%{skipped} già presenti)"
+  hidden_to_tray: Transfera resta attivo nell'area di notifica
 
 pane:
   local: Questo computer
@@ -100,6 +123,7 @@ pane:
   dragging: "%{n} elementi"
   dragging_one: "1 elemento"
   edit_path: Digita un percorso
+  reconnect_failed: "Impossibile riconnettersi: %{error}"
 
 policy:
   overwrite: Sovrascrivi sempre
@@ -113,6 +137,19 @@ settings:
   restart: si applica al riavvio
   overwrite: Se il file esiste
   hidden: Mostra file nascosti
+  section_transfers: Trasferimenti
+  section_general: Generali
+  attempts: Tentativi per file
+  attempts_hint: Quante volte un trasferimento fallito viene ritentato automaticamente (1 = nessun nuovo tentativo)
+  retry_delay: Attesa tra i tentativi
+  retry_delay_hint: Aumenta a ogni tentativo, fino a un minuto
+  resume: Ripresa
+  resume_hint: Riprendi i trasferimenti interrotti da dove si erano fermati
+  close_to_tray: Pulsante chiudi
+  close_to_tray_hint: Resta attivo nell'area di notifica
+  default_app: Collegamenti
+  default_app_button: Apri i link sftp://, scp://, ftp:// con Transfera
+  default_app_hint: Windows ti chiederà di confermare Transfera come app predefinita.
 
 sidebar:
   sites: Siti
@@ -123,6 +160,15 @@ sidebar:
   theme_system: "Tema: come il sistema"
   theme_light: "Tema: chiaro"
   theme_dark: "Tema: scuro"
+  more: Altro
+  new_group: Nuovo gruppo
+  import: Importa siti…
+  export: Esporta siti…
+  new_site_here: Nuovo sito in questo gruppo
+  rename_group: Rinomina gruppo
+  delete_group: Elimina gruppo
+  move_to: Sposta nel gruppo
+  no_group: Nessun gruppo
 
 site:
   new_title: Nuovo sito
@@ -153,15 +199,21 @@ site:
   path_style: URL path-style (MinIO, self-hosted)
   no_advanced: Nessuna opzione avanzata per questo protocollo.
   save_connect: Salva e connetti
+  pick_group: Scegli un gruppo esistente
 
 toast:
   connected: "Connesso a %{site}"
   copied: Percorso copiato negli appunti
   queued: "%{n} elementi aggiunti alla coda"
   queued_one: "1 elemento aggiunto alla coda"
-  retry_needs_site: "Connettiti a %{site} per riprovare il trasferimento"
   settings_saved: Impostazioni salvate
   site_saved: "Sito “%{site}” salvato"
+  exported: "Esportati %{n} siti in %{file}"
+  imported: "Importati %{n} siti (%{skipped} già presenti)"
+  imported_one: "Importato 1 sito (%{skipped} già presenti)"
+  import_failed: "Importazione non riuscita: %{error}"
+  group_exists: "Il gruppo “%{group}” esiste già"
+  protocols_registered: Transfera è registrato per i link sftp://, scp://, ftp:// e ftps://
 
 transfers:
   queue: Coda
@@ -182,3 +234,18 @@ transfers:
   empty_done: Qui compariranno i trasferimenti completati.
   empty_failed: Nessun trasferimento fallito. 🎉
   empty_log: Ancora nessuna attività.
+  retry_all: Riprova tutti i falliti
+  retrying: "Nuovo tentativo tra %{secs}s (%{attempt}/%{max})"
+  resumed_hint: "Ripreso: %{size} erano già stati trasferiti"
+  interrupted: "%{n} trasferimenti si erano interrotti l'ultima volta."
+  interrupted_one: "1 trasferimento si era interrotto l'ultima volta."
+  resume_interrupted: Riprendi
+  discard_interrupted: Scarta
+  collapse: Comprimi
+  expand: Espandi
+
+tray:
+  show: Mostra Transfera
+  quit: Esci
+  tooltip_active: "Transfera — %{n} trasferimenti in corso"
+  tooltip_paused: "Transfera — %{n} trasferimenti in pausa"
