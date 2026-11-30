@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
 ### Added
 
 - **Update check and one-click updates**: Transfera looks for a new release on GitHub a few
@@ -133,7 +135,8 @@ First public release of Transfera 🎉
   publishes binaries for Windows, Linux and macOS (Intel + Apple Silicon) with SHA-256 checksums.
 - `test_servers` example that serves a demo folder over FTP and WebDAV for local testing.
 
-[Unreleased]: https://github.com/th3f3n1x87/transfera/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/th3f3n1x87/transfera/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/th3f3n1x87/transfera/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/th3f3n1x87/transfera/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/th3f3n1x87/transfera/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/th3f3n1x87/transfera/compare/v0.1.0...v0.2.0

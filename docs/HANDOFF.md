@@ -243,7 +243,7 @@ Portable-mode facts: `config::location()` → `Env` (`TRANSFERA_CONFIG_DIR`) > `
 instead of `keyring`. A password saved while the vault is locked is kept in memory
 (`pending_secret`) and written once the user creates/unlocks the vault.
 
-## 9d. Update check (unreleased, 2026-11-30)
+## 9d. Update check (v0.5.0, 2026-11-30)
 
 - `crates/transfera-app/src/updater.rs`: `latest()` reads
   `api.github.com/repos/th3f3n1x87/Transfera/releases/latest` anonymously (the repo is public
@@ -255,8 +255,9 @@ instead of `keyring`. A password saved while the vault is locked is kept in memo
 - Debug builds and non-Windows targets are `InstallKind::Manual` (link to the release page).
 - Verified: live test against v0.4.0 (`cargo test -p transfera-app -- --ignored live_release`):
   download, SHA-256 check, tampered file rejected, exe extracted. A v0.3.9 build found v0.4.0,
-  showed the sidebar badge and the dialog. **Not yet verified end to end**: the restart after
-  *Update now* (installer and portable) — try it by hand with the next release.
+  showed the sidebar badge and the dialog. Portable copy: *Update now* from v0.3.9 swapped the
+  exe and restarted as v0.4.0 (checked by hand by the owner). Installer path (`/P /R /NS`) not
+  yet exercised end to end: check it with the first update from v0.5.0.
 
 ## 10. Contacts / ownership
 
