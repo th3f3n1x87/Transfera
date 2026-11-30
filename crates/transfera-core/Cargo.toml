@@ -45,7 +45,7 @@ zeroize = "1.9.2"
 
 [dev-dependencies]
 tempfile.workspace = true
-libunftp = "0.24"
+libunftp = "0.25"
 unftp-sbe-fs = "0.4"
 dav-server = "0.11"
 hyper = { version = "1", features = ["server", "http1"] }
