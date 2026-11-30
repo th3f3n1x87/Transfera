@@ -88,7 +88,7 @@ passwords* only if you need them on the other computer: they are written **in pl
 keep the file private and delete it after importing. *Import sites…* reads such a file (or a
 `sites.toml` copied from another installation): new sites are added, identical ones are skipped
 and a site that differs from an existing one with the same id is added as a copy — nothing is
-overwritten. Imported passwords go to the OS keychain.
+overwritten. Imported passwords go to the OS keychain (to the encrypted vault in a portable copy).
 
 ### Opening links
 
@@ -169,6 +169,22 @@ Choose the behaviour in **Settings → When a file exists**:
 Right-click → **Rename**, **New folder**, **Delete**, **Copy path**. Deleting a folder removes its
 whole content after confirmation. Shortcuts: **F2** rename, **Delete** delete, **F5** refresh.
 
+## Installer or portable copy
+
+- **Installer** (`…-setup.exe`, `.dmg`, `.deb`, `.AppImage`): Transfera is installed for your
+  user, data lives in your profile and passwords in the operating system's keychain.
+- **Portable copy** (`.zip` on Windows, `.tar.gz` on Linux): unzip it anywhere, even on a USB
+  stick. The `portable.txt` file next to the program turns on portable mode: everything is saved
+  in a `data` folder created next to it, and site passwords go into an encrypted file
+  (`data/secrets.vault`) protected by a **master password**.
+  - First launch: choose the master password (at least 8 characters). There is no way to
+    recover it: if you forget it, delete `data/secrets.vault` and enter the site passwords
+    again.
+  - Later launches: Transfera asks for it to unlock the saved passwords. *Later* skips it;
+    passwords are then asked when you connect, and you can unlock from *Settings*.
+  - *Settings → Portable copy* shows the data folder and changes the master password.
+  - Move or back up the copy by copying the whole folder.
+
 ## Settings
 
 | Setting | Notes |
@@ -181,6 +197,7 @@ whole content after confirmation. Shortcuts: **F2** rename, **Delete** delete, *
 | Show hidden files | Shows names starting with `.`. |
 | Close button | *Keep running in the system tray*: closing the window hides it while transfers continue. Asked the first time you close the window. |
 | Links (Windows) | Registers Transfera for `sftp://`, `scp://`, `ftp://`, `ftps://` links. |
+| Portable copy | Only in portable mode: data folder location and master password (set, unlock, change). |
 | Theme (sidebar ◐) | Follow system → Light → Dark. |
 | Language (sidebar IT/EN) | Applied immediately. |
 

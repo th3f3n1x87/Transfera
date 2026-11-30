@@ -18,7 +18,7 @@ use crate::settings::{self, Settings, ThemeMode};
 use crate::theme::{self, Palette};
 use crate::tray::{Tray, TrayCommand};
 use crate::ui::connect_bar::{ConnectAction, ConnectBar, Status};
-use crate::ui::dialogs::{self, Dialog, DialogOutcome, SiteEditor};
+use crate::ui::dialogs::{self, Dialog, DialogOutcome, SiteEditor, VaultDialog, VaultMode};
 use crate::ui::file_pane::PaneAction;
 use crate::ui::sidebar::{self, Sidebar, SidebarAction, SidebarState};
 use crate::ui::tabs::{self, TabAction, TabInfo, TabState};
@@ -53,6 +53,8 @@ pub struct TransferaApp {
     pending_quit: bool,
     /// The transfer panel was just expanded: give it back its previous height.
     restore_transfers_height: bool,
+    /// Portable copy: a site password waiting for the master-password vault to be unlocked.
+    pending_secret: Option<(uuid::Uuid, zeroize::Zeroizing<String>)>,
 }
 
 impl TransferaApp {
@@ -112,7 +114,20 @@ impl TransferaApp {
             pending_hide: false,
             pending_quit: false,
             restore_transfers_height: false,
+            pending_secret: None,
         };
+        // Portable copy: ask for the master password before anything else.
+        if secrets::store() == secrets::Store::Vault {
+            match secrets::vault_state() {
+                secrets::VaultState::Missing => {
+                    app.dialog = Some(Dialog::Vault(VaultDialog::new(VaultMode::Create)))
+                }
+                secrets::VaultState::Locked => {
+                    app.dialog = Some(Dialog::Vault(VaultDialog::new(VaultMode::Unlock)))
+                }
+                secrets::VaultState::Unlocked => {}
+            }
+        }
         app.instance.attach(&cc.egui_ctx);
         // Starting hidden needs a tray icon to come back from.
         if launch.hidden && app.tray.is_none() {
@@ -987,16 +1002,35 @@ impl TransferaApp {
     fn dialog_outcome(&mut self, outcome: DialogOutcome) {
         match outcome {
             DialogOutcome::None => {}
-            DialogOutcome::Close => self.dialog = None,
+            DialogOutcome::Close => {
+                self.dialog = None;
+                if self.pending_secret.take().is_some() {
+                    self.toasts
+                        .push(ToastKind::Info, t!("toast.vault_password_not_saved"));
+                }
+            }
             DialogOutcome::SaveSite { site, connect } => {
                 self.dialog = None;
                 let mut stored = site.clone();
                 stored.password = None;
+                let vault_closed = secrets::store() == secrets::Store::Vault
+                    && secrets::vault_state() != secrets::VaultState::Unlocked;
                 if site.save_password {
-                    if let Some(pw) = &site.password
-                        && let Err(e) = secrets::set_password(site.id, pw)
-                    {
-                        self.toasts.push(ToastKind::Error, e.to_string());
+                    if let Some(pw) = &site.password {
+                        if vault_closed {
+                            // Saved as soon as the user creates / unlocks the vault.
+                            self.pending_secret =
+                                Some((site.id, zeroize::Zeroizing::new(pw.clone())));
+                            self.dialog = Some(Dialog::Vault(VaultDialog::new(
+                                if secrets::vault_state() == secrets::VaultState::Missing {
+                                    VaultMode::Create
+                                } else {
+                                    VaultMode::Unlock
+                                },
+                            )));
+                        } else if let Err(e) = secrets::set_password(site.id, pw) {
+                            self.toasts.push(ToastKind::Error, e.to_string());
+                        }
                     }
                 } else {
                     secrets::delete_password(site.id);
@@ -1150,6 +1184,27 @@ impl TransferaApp {
                 }
             }
             DialogOutcome::RegisterProtocols => self.register_protocols(),
+            DialogOutcome::OpenVault(mode) => {
+                self.dialog = Some(Dialog::Vault(VaultDialog::new(mode)));
+            }
+            DialogOutcome::VaultCreate(pw) => {
+                let pw = zeroize::Zeroizing::new(pw);
+                self.vault_result(secrets::create_vault(&pw), "toast.vault_created");
+            }
+            DialogOutcome::VaultUnlock(pw) => {
+                let pw = zeroize::Zeroizing::new(pw);
+                self.vault_result(secrets::unlock_vault(&pw), "toast.vault_unlocked");
+            }
+            DialogOutcome::VaultChange { current, new } => {
+                let (current, new) = (
+                    zeroize::Zeroizing::new(current),
+                    zeroize::Zeroizing::new(new),
+                );
+                self.vault_result(
+                    secrets::change_master_password(&current, &new),
+                    "toast.vault_changed",
+                );
+            }
             DialogOutcome::ApplySettings(s) => {
                 self.dialog = None;
                 let refresh = s.show_hidden != self.settings.show_hidden;
@@ -1165,6 +1220,41 @@ impl TransferaApp {
                 }
                 self.toasts
                     .push(ToastKind::Success, t!("toast.settings_saved"));
+            }
+        }
+    }
+
+    /// Closes the master-password dialog on success; otherwise shows the error inside it.
+    fn vault_result(
+        &mut self,
+        result: Result<(), transfera_core::vault::VaultError>,
+        success: &str,
+    ) {
+        match result {
+            Ok(()) => {
+                self.dialog = None;
+                self.toasts.push(ToastKind::Success, t!(success));
+                if let Some((id, pw)) = self.pending_secret.take()
+                    && let Err(e) = secrets::set_password(id, &pw)
+                {
+                    self.toasts.push(ToastKind::Error, e.to_string());
+                }
+            }
+            Err(e) => {
+                let msg = match e {
+                    transfera_core::vault::VaultError::WrongPassword => {
+                        t!("vault.wrong").to_string()
+                    }
+                    other => other.to_string(),
+                };
+                if let Some(Dialog::Vault(v)) = &mut self.dialog {
+                    v.error = Some(msg);
+                    v.password.clear();
+                    v.current.clear();
+                    v.confirm.clear();
+                } else {
+                    self.toasts.push(ToastKind::Error, msg);
+                }
             }
         }
     }

@@ -15,6 +15,7 @@ pub mod path;
 pub mod secrets;
 pub mod site;
 pub mod transfer;
+pub mod vault;
 pub mod vfs;
 
 pub use error::{Error, Result};

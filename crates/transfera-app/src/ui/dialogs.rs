@@ -55,6 +55,8 @@ pub enum Dialog {
     },
     /// First time the window is closed: quit, or keep running in the tray?
     CloseChoice,
+    /// Master password of the portable password vault.
+    Vault(VaultDialog),
 }
 
 /// Result of interacting with a dialog this frame.
@@ -99,6 +101,57 @@ pub enum DialogOutcome {
     CloseChoice {
         to_tray: bool,
     },
+    /// Open the master-password dialog (from Settings).
+    OpenVault(VaultMode),
+    VaultCreate(String),
+    VaultUnlock(String),
+    VaultChange {
+        current: String,
+        new: String,
+    },
+}
+
+/// What the master-password dialog is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum VaultMode {
+    /// First run of a portable copy: choose a master password.
+    Create,
+    Unlock,
+    Change,
+}
+
+/// Minimum length of a new master password.
+pub const MIN_MASTER_LEN: usize = 8;
+
+pub struct VaultDialog {
+    pub mode: VaultMode,
+    pub current: String,
+    pub password: String,
+    pub confirm: String,
+    pub show: bool,
+    pub error: Option<String>,
+}
+
+impl VaultDialog {
+    pub fn new(mode: VaultMode) -> Self {
+        Self {
+            mode,
+            current: String::new(),
+            password: String::new(),
+            confirm: String::new(),
+            show: false,
+            error: None,
+        }
+    }
+}
+
+impl Drop for VaultDialog {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.current.zeroize();
+        self.password.zeroize();
+        self.confirm.zeroize();
+    }
 }
 
 pub struct SiteEditor {
@@ -200,6 +253,7 @@ pub fn show(ctx: &egui::Context, p: &Palette, dialog: &mut Dialog) -> DialogOutc
         Dialog::ConfirmDeleteGroup { .. } => "delete-group",
         Dialog::Export { .. } => "export",
         Dialog::CloseChoice => "close",
+        Dialog::Vault(_) => "vault",
     };
     // Modals never exceed the window: narrower on small screens, scrollable when too tall.
     let screen = ctx.content_rect();
@@ -216,12 +270,18 @@ pub fn show(ctx: &egui::Context, p: &Palette, dialog: &mut Dialog) -> DialogOutc
             Dialog::SiteEditor(_) => 540.0,
             Dialog::HostKey { .. } | Dialog::HostKeyMismatch { .. } => 500.0,
             Dialog::Settings(_) => 520.0,
-            Dialog::Export { .. } | Dialog::CloseChoice => 440.0,
+            Dialog::Export { .. } | Dialog::CloseChoice | Dialog::Vault(_) => 440.0,
             _ => 400.0,
         };
         ui.set_width(wanted.min(screen.width() - margin * 2.0).max(260.0));
-        egui::ScrollArea::vertical()
-            .max_height((screen.height() - margin * 2.0 - 44.0).max(160.0))
+        // An egui Area never offers more room than it had last frame, so a modal whose first
+        // (sizing) frame came out short would stay clipped. Ask for last frame's content height.
+        let max_height = (screen.height() - margin * 2.0 - 44.0).max(160.0);
+        let height_id = egui::Id::new(("transfera-modal-height", kind));
+        let last_height = ui.data(|d| d.get_temp::<f32>(height_id)).unwrap_or(0.0);
+        let scroll = egui::ScrollArea::vertical()
+            .max_height(max_height)
+            .min_scrolled_height(last_height.min(max_height).max(64.0))
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 outcome = match dialog {
@@ -339,6 +399,7 @@ pub fn show(ctx: &egui::Context, p: &Palette, dialog: &mut Dialog) -> DialogOutc
                         })
                     }
                     Dialog::Settings(s) => settings(ui, p, s),
+                    Dialog::Vault(v) => vault(ui, p, v),
                     Dialog::GroupName { original, name } => {
                         let title = if original.is_some() {
                             t!("dialog.rename_group")
@@ -465,6 +526,7 @@ pub fn show(ctx: &egui::Context, p: &Palette, dialog: &mut Dialog) -> DialogOutc
                     }
                 };
             });
+        ui.data_mut(|d| d.insert_temp(height_id, scroll.content_size.y));
     });
     if resp.should_close() && matches!(outcome, DialogOutcome::None) {
         outcome = DialogOutcome::Close;
@@ -955,6 +1017,36 @@ fn settings(ui: &mut Ui, p: &Palette, s: &mut Settings) -> DialogOutcome {
         }
     });
 
+    if transfera_core::secrets::store() == transfera_core::secrets::Store::Vault {
+        use transfera_core::secrets::VaultState;
+        ui.add_space(12.0);
+        theme::section_label(ui, p, &t!("settings.section_portable"));
+        ui.add_space(4.0);
+        grid(ui, "settings-portable", &mut |ui| {
+            field_label(ui, p, &t!("settings.data_folder"));
+            ui.add(
+                egui::Label::new(
+                    RichText::new(transfera_core::config::config_dir().display().to_string())
+                        .size(12.0)
+                        .color(p.text_muted),
+                )
+                .wrap(),
+            );
+            ui.end_row();
+
+            field_label(ui, p, &t!("settings.master_password"));
+            let (label, mode) = match transfera_core::secrets::vault_state() {
+                VaultState::Missing => (t!("vault.create_button"), VaultMode::Create),
+                VaultState::Locked => (t!("vault.unlock_button"), VaultMode::Unlock),
+                VaultState::Unlocked => (t!("vault.change_title"), VaultMode::Change),
+            };
+            if theme::secondary_button(ui, p, format!("{}  {label}", icons::LOCK_KEY)).clicked() {
+                out = DialogOutcome::OpenVault(mode);
+            }
+            ui.end_row();
+        });
+    }
+
     let snapshot = s.clone();
     let save = buttons(ui, p, &t!("action.save"), true, false, false, || {
         DialogOutcome::ApplySettings(snapshot)
@@ -964,6 +1056,159 @@ fn settings(ui: &mut Ui, p: &Palette, s: &mut Settings) -> DialogOutcome {
     } else {
         out
     }
+}
+
+fn password_field(ui: &mut Ui, value: &mut String, show: bool) -> egui::Response {
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .password(!show)
+            .desired_width(ui.available_width())
+            .margin(egui::Margin::symmetric(8, 7)),
+    )
+}
+
+/// Why a new master password cannot be accepted yet.
+fn new_master_problem(v: &VaultDialog) -> Option<String> {
+    if v.password.chars().count() < MIN_MASTER_LEN {
+        Some(t!("vault.too_short", n = MIN_MASTER_LEN).to_string())
+    } else if v.password != v.confirm {
+        Some(t!("vault.mismatch").to_string())
+    } else {
+        None
+    }
+}
+
+fn vault(ui: &mut Ui, p: &Palette, v: &mut VaultDialog) -> DialogOutcome {
+    let (icon, title, subtitle) = match v.mode {
+        VaultMode::Create => (
+            icons::SHIELD_CHECK,
+            t!("vault.create_title"),
+            t!("vault.create_subtitle"),
+        ),
+        VaultMode::Unlock => (
+            icons::LOCK_KEY,
+            t!("vault.unlock_title"),
+            t!("vault.unlock_subtitle"),
+        ),
+        VaultMode::Change => (
+            icons::PASSWORD,
+            t!("vault.change_title"),
+            t!("vault.create_subtitle"),
+        ),
+    };
+    header(ui, p, icon, p.accent, &title, &subtitle);
+    if v.mode == VaultMode::Create {
+        ui.add(
+            egui::Label::new(
+                RichText::new(t!("vault.create_body"))
+                    .size(12.5)
+                    .color(p.text_muted),
+            )
+            .wrap(),
+        );
+        ui.add_space(10.0);
+    }
+
+    let show = v.show;
+    let mut enter = false;
+    let mut first: Option<egui::Response> = None;
+    let mut field = |ui: &mut Ui, label: &str, value: &mut String| {
+        field_label(ui, p, label);
+        let r = password_field(ui, value, show);
+        // Read Enter before re-focusing: `lost_focus()` is evaluated lazily.
+        enter |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        first.get_or_insert(r);
+        ui.add_space(8.0);
+    };
+    match v.mode {
+        VaultMode::Unlock => field(ui, &t!("vault.master"), &mut v.password),
+        VaultMode::Create => {
+            field(ui, &t!("vault.new"), &mut v.password);
+            field(ui, &t!("vault.confirm"), &mut v.confirm);
+        }
+        VaultMode::Change => {
+            field(ui, &t!("vault.current"), &mut v.current);
+            field(ui, &t!("vault.new"), &mut v.password);
+            field(ui, &t!("vault.confirm"), &mut v.confirm);
+        }
+    }
+    if let Some(r) = first
+        && !enter
+        && ui.memory(|m| m.focused().is_none())
+    {
+        r.request_focus();
+    }
+    ui.checkbox(&mut v.show, t!("vault.show"));
+
+    let problem = match v.mode {
+        VaultMode::Unlock => None,
+        _ => new_master_problem(v),
+    };
+    let valid = match v.mode {
+        VaultMode::Unlock => !v.password.is_empty(),
+        VaultMode::Create => problem.is_none(),
+        VaultMode::Change => problem.is_none() && !v.current.is_empty(),
+    };
+    // Validation hints appear only once the user is typing the confirmation.
+    let message = match (&v.error, problem) {
+        (Some(e), _) => Some((e.clone(), p.danger)),
+        (None, Some(m)) if !v.confirm.is_empty() => Some((m, p.warning)),
+        _ => None,
+    };
+    if let Some((msg, color)) = message {
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(RichText::new(format!("{}  {msg}", icons::WARNING)).color(color))
+                .wrap(),
+        );
+    }
+    if v.mode != VaultMode::Unlock {
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(t!("vault.no_recovery"))
+                    .size(11.0)
+                    .color(p.text_faint),
+            )
+            .wrap(),
+        );
+    }
+
+    ui.add_space(18.0);
+    let mut out = DialogOutcome::None;
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), 36.0),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            let confirm = match v.mode {
+                VaultMode::Create => t!("vault.create_button"),
+                VaultMode::Unlock => t!("vault.unlock_button"),
+                VaultMode::Change => t!("vault.change_button"),
+            };
+            let clicked = theme::primary_button(ui, p, confirm, valid).clicked();
+            if (clicked || enter) && valid {
+                out = match v.mode {
+                    VaultMode::Create => DialogOutcome::VaultCreate(v.password.clone()),
+                    VaultMode::Unlock => DialogOutcome::VaultUnlock(v.password.clone()),
+                    VaultMode::Change => DialogOutcome::VaultChange {
+                        current: v.current.clone(),
+                        new: v.password.clone(),
+                    },
+                };
+            } else {
+                let cancel = match v.mode {
+                    VaultMode::Change => t!("action.cancel"),
+                    _ => t!("vault.later"),
+                };
+                if theme::secondary_button(ui, p, cancel).clicked()
+                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
+                    out = DialogOutcome::Close;
+                }
+            }
+        },
+    );
+    out
 }
 
 pub fn policy_label(p: OverwritePolicy) -> String {

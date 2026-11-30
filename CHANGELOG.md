@@ -6,6 +6,27 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
+### Added
+
+- **True portable mode**: the Windows `.zip` and the Linux `.tar.gz` now ship a `portable.txt`
+  marker. When it (or a `data` folder) sits next to the executable, Transfera keeps everything —
+  sites, trusted host keys, transfer queue, window and UI preferences — in a `data` folder
+  created automatically next to it, so the whole folder can be carried on a USB stick. Delete
+  the marker to go back to the per-user folders. The installers are unaffected.
+- **Encrypted password vault with a master password** for portable copies: site passwords are
+  stored in `data/secrets.vault` (Argon2id key derivation, XChaCha20-Poly1305 encryption) instead
+  of the OS keychain, so they travel with the folder. Transfera asks to set the master password
+  on first launch and to unlock it on later launches (*Later* skips it: passwords are then
+  asked when connecting). *Settings → Portable copy* shows the data folder and changes the
+  master password.
+
+### Fixed
+
+- Dialogs could open with their bottom part (and buttons) cut off when their first frame was
+  measured shorter than the content.
+
 ## [0.3.0] - 2026-10-20
 
 ### Added
@@ -96,7 +117,8 @@ First public release of Transfera 🎉
   publishes binaries for Windows, Linux and macOS (Intel + Apple Silicon) with SHA-256 checksums.
 - `test_servers` example that serves a demo folder over FTP and WebDAV for local testing.
 
-[Unreleased]: https://github.com/th3f3n1x87/transfera/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/th3f3n1x87/transfera/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/th3f3n1x87/transfera/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/th3f3n1x87/transfera/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/th3f3n1x87/transfera/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/th3f3n1x87/transfera/releases/tag/v0.1.0

@@ -41,7 +41,7 @@ jobs:
             installers: app,dmg
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
 
@@ -81,6 +81,8 @@ jobs:
           case "${{ matrix.target }}" in
             *windows*)
               cp "$bin.exe" "dist/$name/"
+              # Portable mode: data (and the encrypted password vault) in data/ next to the exe.
+              cp packaging/portable.txt "dist/$name/"
               (cd dist && 7z a -tzip "$name.zip" "$name" > /dev/null)
               ;;
             *apple*)
@@ -93,6 +95,7 @@ jobs:
             *)
               cp "$bin" "dist/$name/"
               cp packaging/linux/transfera.desktop "dist/$name/"
+              cp packaging/portable.txt "dist/$name/"
               (cd dist && tar -czf "$name.tar.gz" "$name")
               ;;
           esac
@@ -126,7 +129,7 @@ jobs:
             -exec cp {} installers/ \;
           ls -la installers
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
           path: |
@@ -139,10 +142,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
@@ -167,7 +170,7 @@ jobs:
             exit 1
           fi
           cat notes.md
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.TAG }}
           name: Transfera ${{ env.TAG }}

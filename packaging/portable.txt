@@ -1,0 +1,15 @@
+Transfera - portable copy / copia portable
+==========================================
+
+EN: Because this file sits next to the program, Transfera runs in portable mode: sites,
+trusted host keys, preferences and the transfer queue are stored in the "data" folder
+created next to it, and site passwords go into data/secrets.vault, encrypted with a
+master password you choose on first launch. Copy the whole folder to take everything
+with you. Delete this file (and the "data" folder) to use the normal per-user folders.
+
+IT: Poiché questo file si trova accanto al programma, Transfera funziona in modalità
+portable: siti, chiavi host attendibili, preferenze e coda dei trasferimenti vengono
+salvati nella cartella "data" creata qui accanto, e le password dei siti finiscono in
+data/secrets.vault, cifrate con una password principale scelta al primo avvio. Copia
+l'intera cartella per portare tutto con te. Elimina questo file (e la cartella "data")
+per usare le normali cartelle dell'utente.

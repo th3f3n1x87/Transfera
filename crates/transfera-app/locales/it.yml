@@ -151,6 +151,9 @@ settings:
   default_app: Collegamenti
   default_app_button: Apri i link sftp://, scp://, ftp:// con Transfera
   default_app_hint: Windows ti chiederà di confermare Transfera come app predefinita.
+  section_portable: "Versione portable"
+  data_folder: "Cartella dati"
+  master_password: "Password principale"
 
 sidebar:
   sites: Siti
@@ -224,6 +227,10 @@ toast:
   import_failed: "Importazione non riuscita: %{error}"
   group_exists: "Il gruppo “%{group}” esiste già"
   protocols_registered: Transfera è registrato per i link sftp://, scp://, ftp:// e ftps://
+  vault_created: "Password principale impostata: le password dei siti verranno cifrate"
+  vault_unlocked: "Password sbloccate"
+  vault_changed: "Password principale cambiata"
+  vault_password_not_saved: "La password del sito non è stata memorizzata"
 
 transfers:
   queue: Coda
@@ -259,3 +266,23 @@ tray:
   quit: Esci
   tooltip_active: "Transfera — %{n} trasferimenti in corso"
   tooltip_paused: "Transfera — %{n} trasferimenti in pausa"
+vault:
+  create_title: "Imposta una password principale"
+  create_subtitle: "Versione portable"
+  create_body: "Questa copia di Transfera tiene i suoi dati nella cartella «data» accanto al programma. Le password dei siti vengono salvate in un file cifrato lì dentro, protetto da questa password principale: così viaggiano con la cartella su qualsiasi PC."
+  unlock_title: "Sblocca le password"
+  unlock_subtitle: "Inserisci la password principale di questa copia portable"
+  change_title: "Cambia password principale"
+  master: "Password principale"
+  current: "Password principale attuale"
+  new: "Nuova password principale"
+  confirm: "Ripeti la password"
+  show: "Mostra password"
+  too_short: "Almeno %{n} caratteri"
+  mismatch: "Le due password non coincidono"
+  wrong: "Password principale errata"
+  no_recovery: "Se la dimentichi non è possibile recuperare le password salvate: andranno reinserite."
+  create_button: "Imposta password"
+  unlock_button: "Sblocca"
+  change_button: "Cambia password"
+  later: "Più tardi"

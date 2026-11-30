@@ -151,6 +151,9 @@ settings:
   default_app: Links
   default_app_button: Open sftp://, scp://, ftp:// links with Transfera
   default_app_hint: Windows then asks you to confirm Transfera as the default app.
+  section_portable: "Portable copy"
+  data_folder: "Data folder"
+  master_password: "Master password"
 
 sidebar:
   sites: Sites
@@ -224,6 +227,10 @@ toast:
   import_failed: "Import failed: %{error}"
   group_exists: "The group “%{group}” already exists"
   protocols_registered: Transfera is registered for sftp://, scp://, ftp:// and ftps:// links
+  vault_created: "Master password set: site passwords will be encrypted"
+  vault_unlocked: "Passwords unlocked"
+  vault_changed: "Master password changed"
+  vault_password_not_saved: "The site password was not remembered"
 
 transfers:
   queue: Queue
@@ -259,3 +266,23 @@ tray:
   quit: Quit
   tooltip_active: "Transfera — %{n} transfers in progress"
   tooltip_paused: "Transfera — %{n} transfers paused"
+vault:
+  create_title: "Set a master password"
+  create_subtitle: "Portable copy"
+  create_body: "This copy of Transfera keeps its data in the “data” folder next to the program. Site passwords are stored in an encrypted file in there, protected by this master password, so they travel with the folder to any PC."
+  unlock_title: "Unlock passwords"
+  unlock_subtitle: "Enter the master password of this portable copy"
+  change_title: "Change master password"
+  master: "Master password"
+  current: "Current master password"
+  new: "New master password"
+  confirm: "Repeat the password"
+  show: "Show password"
+  too_short: "At least %{n} characters"
+  mismatch: "The two passwords do not match"
+  wrong: "Wrong master password"
+  no_recovery: "If you forget it, saved passwords cannot be recovered: you will have to enter them again."
+  create_button: "Set password"
+  unlock_button: "Unlock"
+  change_button: "Change password"
+  later: "Later"

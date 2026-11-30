@@ -225,6 +225,24 @@ Release page: <https://github.com/th3f3n1x87/transfera/releases/tag/v0.1.0>
 | Linux (Docker, Debian bookworm): fmt, clippy, 63 tests, `.deb` (deps, icons, `x-scheme-handler` MIME types) | ✅ |
 | macOS build, AppImage, dmg | ⏳ CI only |
 
+## 9c. Verification log for v0.4.0 (portable mode + master-password vault, 2026-11-30)
+
+| Check | Result |
+| --- | --- |
+| Windows 11, Rust 1.100: `fmt`, `clippy -D warnings`, `cargo test --workspace` | ✅ 19 app + 36 core unit (3 vault, 1 portable detection) + 12 integration tests |
+| Portable copy (`transfera.exe` + `portable.txt`): `data/` created on first launch, *Set a master password* dialog shown | ✅ |
+| Dialog clipping (buttons cut off when a modal is open from the first frame) | ✅ fixed and re-checked |
+| Typing in the vault dialogs / unlock on second launch | ⏳ not driven end-to-end (posted input does not reach winit); covered by the vault unit tests — please try it by hand |
+| NSIS installer 0.4.0 built locally, installed silently (`/S`): per-user in `%LOCALAPPDATA%\Transfera`, Start-menu entry, uninstaller, `sftp/scp/ftp/ftps` handlers | ✅ |
+| Installed copy: uses `%APPDATA%\transfera` + keychain, no vault prompt, no `data/` next to the exe | ✅ |
+| egui 0.37 (Dependabot #6) | ⏸ held back: `egui-phosphor` 0.14 still requires egui 0.36 |
+
+Portable-mode facts: `config::location()` → `Env` (`TRANSFERA_CONFIG_DIR`) > `Portable`
+(`portable.txt` or `data/` next to the exe) > `User`. With `Portable`, `secrets` uses
+`vault::Vault` (`data/secrets.vault`: Argon2id 64 MiB/t=3 → XChaCha20-Poly1305, header as AAD)
+instead of `keyring`. A password saved while the vault is locked is kept in memory
+(`pending_secret`) and written once the user creates/unlocks the vault.
+
 ## 10. Contacts / ownership
 
 - Owner: `th3f3n1x87` (GitHub).

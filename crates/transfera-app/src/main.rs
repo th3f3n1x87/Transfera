@@ -17,6 +17,8 @@ mod theme;
 mod tray;
 mod ui;
 
+use transfera_core::config::Location;
+
 fn main() -> eframe::Result {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -24,6 +26,16 @@ fn main() -> eframe::Result {
                 .unwrap_or_else(|_| "info,russh=warn,suppaftp=warn".into()),
         )
         .init();
+
+    // Portable copy: the `data` folder next to the executable is created on first launch.
+    if let Location::Portable(dir) = transfera_core::config::location()
+        && let Err(e) = std::fs::create_dir_all(&dir)
+    {
+        tracing::error!(
+            "cannot create the portable data folder {}: {e}",
+            dir.display()
+        );
+    }
 
     let launch = protocols::Launch::from_args(std::env::args().skip(1));
     let request = match &launch.url {
@@ -46,8 +58,10 @@ fn main() -> eframe::Result {
             .with_icon(icon::icon_data()),
         persist_window: true,
         // With an explicit config dir (portable installs, tests) the UI state lives there too.
-        persistence_path: std::env::var_os(transfera_core::config::CONFIG_DIR_ENV)
-            .map(|dir| std::path::PathBuf::from(dir).join("ui.ron")),
+        persistence_path: match transfera_core::config::location() {
+            Location::User(_) => None,
+            other => Some(other.dir().join("ui.ron")),
+        },
         ..Default::default()
     };
     eframe::run_native(

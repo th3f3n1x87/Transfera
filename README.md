@@ -49,12 +49,12 @@ two-pane workflow and wraps it in a clean, calm interface that gets out of your 
 
 ## Install
 
-Download the installer (or the portable archive) for your platform from the
+Download the installer or the portable archive for your platform from the
 [latest release](https://github.com/th3f3n1x87/transfera/releases/latest):
 
 | Platform | Installer | Portable | Notes |
 | --- | --- | --- | --- |
-| Windows 10/11 (x64) | `transfera_X.Y.Z_x64-setup.exe` | `transfera-vX.Y.Z-x86_64-pc-windows-msvc.zip` | Per-user install, no administrator rights; registers `sftp://`, `scp://`, `ftp://`, `ftps://` links. SmartScreen may warn because the binary is not code-signed yet. |
+| Windows 10/11 (x64) | `transfera_X.Y.Z_x64-setup.exe` | `transfera-vX.Y.Z-x86_64-pc-windows-msvc.zip` | Installer: per-user, no administrator rights, Start-menu entry and uninstaller; registers `sftp://`, `scp://`, `ftp://`, `ftps://` links. SmartScreen may warn because the binary is not code-signed yet. |
 | macOS (Apple Silicon) | `.dmg` (aarch64) | `transfera-vX.Y.Z-aarch64-apple-darwin.tar.gz` | First launch: right-click → *Open* (not notarised yet). |
 | macOS (Intel) | `.dmg` (x64) | `transfera-vX.Y.Z-x86_64-apple-darwin.tar.gz` | Same as above. |
 | Linux (x64, glibc ≥ 2.35) | `.deb`, `.AppImage` | `transfera-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` | The `.deb` registers the link handlers; the tray icon needs a StatusNotifier host (KDE, or GNOME with the AppIndicator extension). |
@@ -118,7 +118,13 @@ See the full [User Guide](docs/USER_GUIDE.md).
 | Partial downloads | `<file>.transfera-part` (+ `.meta`) next to the destination until the download completes |
 | UI preferences | eframe storage (`app.ron`) in the platform data dir |
 
-Set `TRANSFERA_CONFIG_DIR` to use a different (e.g. portable) configuration folder; the UI
+**Portable copies** (the `.zip` / `.tar.gz` archives, recognised by the `portable.txt` file next
+to the executable) keep all of the above in a `data` folder next to the program, created on
+first launch, and store passwords in `data/secrets.vault`, encrypted with a master password
+(Argon2id + XChaCha20-Poly1305) instead of the OS keychain. Copy the whole folder to move it to
+another computer; delete `portable.txt` and `data` to use the per-user folders instead.
+
+Set `TRANSFERA_CONFIG_DIR` to use a different configuration folder (handy for tests); the UI
 preferences then go there too (`ui.ron`).
 
 ## Project layout

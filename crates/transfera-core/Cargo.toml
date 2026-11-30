@@ -17,7 +17,6 @@ webdav = ["dep:reqwest", "dep:quick-xml", "dep:percent-encoding"]
 s3 = ["dep:rust-s3"]
 
 [dependencies]
-anyhow.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 chrono.workspace = true
@@ -40,10 +39,13 @@ rust-s3 = { version = "0.38", optional = true, default-features = false, feature
 rustls = { version = "0.23", optional = true, default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
 webpki-roots = { version = "1", optional = true }
+argon2 = "0.6.0"
+chacha20poly1305 = "0.11.0"
+zeroize = "1.9.2"
 
 [dev-dependencies]
 tempfile.workspace = true
-libunftp = "0.23"
+libunftp = "0.24"
 unftp-sbe-fs = "0.4"
 dav-server = "0.11"
 hyper = { version = "1", features = ["server", "http1"] }
