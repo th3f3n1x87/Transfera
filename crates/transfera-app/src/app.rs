@@ -18,12 +18,15 @@ use crate::settings::{self, Settings, ThemeMode};
 use crate::theme::{self, Palette};
 use crate::tray::{Tray, TrayCommand};
 use crate::ui::connect_bar::{ConnectAction, ConnectBar, Status};
-use crate::ui::dialogs::{self, Dialog, DialogOutcome, SiteEditor, VaultDialog, VaultMode};
+use crate::ui::dialogs::{
+    self, Dialog, DialogOutcome, SiteEditor, UpdateDialog, VaultDialog, VaultMode,
+};
 use crate::ui::file_pane::PaneAction;
 use crate::ui::sidebar::{self, Sidebar, SidebarAction, SidebarState};
 use crate::ui::tabs::{self, TabAction, TabInfo, TabState};
 use crate::ui::toasts::{ToastKind, Toasts};
 use crate::ui::transfers::{Level, TransferAction, TransfersPanel};
+use crate::updater;
 
 pub struct TransferaApp {
     bridge: Bridge,
@@ -55,6 +58,14 @@ pub struct TransferaApp {
     restore_transfers_height: bool,
     /// Portable copy: a site password waiting for the master-password vault to be unlocked.
     pending_secret: Option<(uuid::Uuid, zeroize::Zeroizing<String>)>,
+    /// Newest release found on GitHub, when newer than this build.
+    update: Option<updater::Release>,
+    /// When the last automatic update check started (`None` = not yet).
+    update_checked_at: Option<std::time::Instant>,
+    update_checking: bool,
+    /// Web page to open on the next frame (needs the context).
+    open_page: Option<String>,
+    started: std::time::Instant,
 }
 
 impl TransferaApp {
@@ -115,6 +126,11 @@ impl TransferaApp {
             pending_quit: false,
             restore_transfers_height: false,
             pending_secret: None,
+            update: None,
+            update_checked_at: None,
+            update_checking: false,
+            open_page: None,
+            started: std::time::Instant::now(),
         };
         // Portable copy: ask for the master password before anything else.
         if secrets::store() == secrets::Store::Vault {
@@ -744,6 +760,55 @@ impl TransferaApp {
                     self.list(tab, side);
                 }
             }
+            AppEvent::UpdateChecked { result, manual } => {
+                self.update_checking = false;
+                match result {
+                    Ok(release) if release.version > updater::Version::current() => {
+                        let skipped = release.version.to_string() == self.settings.skipped_version;
+                        let version = release.version;
+                        self.update = Some(release);
+                        if manual || !skipped {
+                            self.transfers
+                                .log(Level::Info, t!("update.log_available", version = version));
+                            self.show_update_dialog();
+                        }
+                    }
+                    Ok(_) => {
+                        self.update = None;
+                        if manual {
+                            self.toasts
+                                .push(ToastKind::Success, t!("update.up_to_date"));
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("update check failed: {e}");
+                        if manual {
+                            self.toasts
+                                .push(ToastKind::Error, t!("update.check_failed", error = e));
+                        }
+                    }
+                }
+            }
+            AppEvent::UpdateDownloaded(result) => {
+                let kind = updater::install_kind();
+                let outcome = result.and_then(|file| updater::apply(kind, &file));
+                match outcome {
+                    Ok(()) => {
+                        self.transfers.log(Level::Info, t!("update.restarting"));
+                        // The installer / new copy takes over: leave now.
+                        self.pending_quit = true;
+                    }
+                    Err(e) => {
+                        if let Some(Dialog::Update(u)) = &mut self.dialog {
+                            u.progress = None;
+                            u.error = Some(t!("update.failed", error = e).to_string());
+                        } else {
+                            self.toasts
+                                .push(ToastKind::Error, t!("update.failed", error = e));
+                        }
+                    }
+                }
+            }
             AppEvent::Transfer(ev) => {
                 let idle = matches!(ev, transfera_core::transfer::TransferEvent::Idle);
                 self.transfers.apply(ev);
@@ -1184,6 +1249,18 @@ impl TransferaApp {
                 }
             }
             DialogOutcome::RegisterProtocols => self.register_protocols(),
+            DialogOutcome::CheckUpdates => {
+                // Keep the Settings dialog open; the result arrives as a toast or dialog.
+                self.check_updates(true);
+            }
+            DialogOutcome::OpenPage(url) => {
+                self.open_page = Some(url);
+            }
+            DialogOutcome::SkipUpdate(version) => {
+                self.dialog = None;
+                self.settings.skipped_version = version;
+            }
+            DialogOutcome::InstallUpdate => self.install_update(),
             DialogOutcome::OpenVault(mode) => {
                 self.dialog = Some(Dialog::Vault(VaultDialog::new(mode)));
             }
@@ -1224,6 +1301,55 @@ impl TransferaApp {
         }
     }
 
+    /// Starts an update check (automatic ones are silent unless something is found).
+    fn check_updates(&mut self, manual: bool) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        self.update_checked_at = Some(std::time::Instant::now());
+        self.bridge.spawn(async move {
+            AppEvent::UpdateChecked {
+                result: updater::latest().await,
+                manual,
+            }
+        });
+    }
+
+    fn show_update_dialog(&mut self) {
+        let Some(release) = self.update.clone() else {
+            return;
+        };
+        if self.dialog.is_some() && !matches!(self.dialog, Some(Dialog::Settings(_))) {
+            // Never replace another dialog; the sidebar badge stays available.
+            return;
+        }
+        self.dialog = Some(Dialog::Update(UpdateDialog {
+            release,
+            kind: updater::install_kind(),
+            progress: None,
+            error: None,
+            busy: self.bridge.transfers.pending() > 0,
+        }));
+    }
+
+    fn install_update(&mut self) {
+        let Some(Dialog::Update(u)) = &mut self.dialog else {
+            return;
+        };
+        let Some(asset) = updater::asset_for(u.kind, &u.release).cloned() else {
+            u.error = Some(t!("update.no_asset").to_string());
+            return;
+        };
+        let progress = std::sync::Arc::new(updater::Progress::default());
+        u.progress = Some(progress.clone());
+        u.error = None;
+        let release = u.release.clone();
+        self.bridge.spawn(async move {
+            AppEvent::UpdateDownloaded(updater::download(release, asset, progress).await)
+        });
+    }
+
     /// Closes the master-password dialog on success; otherwise shows the error inside it.
     fn vault_result(
         &mut self,
@@ -1261,6 +1387,7 @@ impl TransferaApp {
 
     fn sidebar_action(&mut self, action: SidebarAction) {
         match action {
+            SidebarAction::ShowUpdate => self.show_update_dialog(),
             SidebarAction::Connect(site) => self.open_site(site),
             SidebarAction::ConnectNewTab(site) => {
                 let tab = self.new_tab();
@@ -1647,6 +1774,21 @@ impl eframe::App for TransferaApp {
         if std::mem::take(&mut self.pending_quit) {
             self.quit(ctx);
         }
+        if let Some(url) = self.open_page.take() {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
+        // Update check: a few seconds after startup, then once a day.
+        if self.settings.check_updates && !self.update_checking {
+            const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+            match self.update_checked_at {
+                None if self.started.elapsed() >= std::time::Duration::from_secs(5) => {
+                    self.check_updates(false)
+                }
+                None => ctx.request_repaint_after(std::time::Duration::from_secs(5)),
+                Some(at) if at.elapsed() >= DAY => self.check_updates(false),
+                Some(at) => ctx.request_repaint_after(DAY.saturating_sub(at.elapsed())),
+            }
+        }
         if ctx.input(|i| i.viewport().close_requested()) {
             self.handle_close_request(ctx);
         }
@@ -1709,6 +1851,7 @@ impl eframe::App for TransferaApp {
                         connected: &connected,
                         theme_mode: self.settings.theme,
                         language: &self.settings.language,
+                        update: self.update.as_ref().map(|r| r.version.to_string()),
                     },
                     compact,
                 )

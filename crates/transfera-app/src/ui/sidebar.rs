@@ -19,6 +19,8 @@ pub const COMPACT_WIDTH: f32 = 64.0;
 pub const COMPACT_BELOW: f32 = 1020.0;
 
 pub enum SidebarAction {
+    /// Open the "new version available" dialog.
+    ShowUpdate,
     Connect(Site),
     /// Opens a second session to the site even when it is already open.
     ConnectNewTab(Site),
@@ -54,6 +56,8 @@ pub struct SidebarState<'a> {
     pub connected: &'a [Uuid],
     pub theme_mode: ThemeMode,
     pub language: &'a str,
+    /// A newer release is available (its version).
+    pub update: Option<String>,
 }
 
 #[derive(Default)]
@@ -100,6 +104,34 @@ impl Sidebar {
                 );
             });
         });
+        if let Some(version) = &state.update {
+            ui.add_space(10.0);
+            let (rect, resp) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+            let fill = if resp.hovered() {
+                Palette::tint(p.success, 46)
+            } else {
+                Palette::tint(p.success, 28)
+            };
+            ui.painter().rect_filled(rect, 9.0, fill);
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                format!(
+                    "{}  {}",
+                    icons::ARROW_CIRCLE_UP,
+                    t!("update.sidebar", version = version)
+                ),
+                theme::semibold(12.0),
+                p.success,
+            );
+            if resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                actions.push(SidebarAction::ShowUpdate);
+            }
+        }
         ui.add_space(18.0);
 
         // New site button (full width, subtle).

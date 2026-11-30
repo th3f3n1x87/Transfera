@@ -185,6 +185,22 @@ whole content after confirmation. Shortcuts: **F2** rename, **Delete** delete, *
   - *Settings → Portable copy* shows the data folder and changes the master password.
   - Move or back up the copy by copying the whole folder.
 
+## Updates
+
+Transfera checks GitHub for a new version a few seconds after it starts and then once a day.
+When one is available, *Update to vX.Y.Z* appears under the logo and a dialog shows what's new:
+
+- **Update now** (Windows): downloads the update, checks it against the release's `SHA256SUMS`
+  and restarts into the new version. The installed copy runs the new installer (a small
+  progress window, no questions); the portable copy replaces `transfera.exe` and keeps its
+  `data` folder. Running transfers stop and can be resumed after the restart.
+- **Download** (macOS, Linux): opens the release page.
+- **Later** hides the dialog until the next start; **Skip this version** never offers that
+  version again (a newer one is still offered).
+
+*Settings → Updates* shows the installed version, turns the automatic check off and has a
+**Check now** button. The check only asks GitHub for the latest release; no personal data is sent.
+
 ## Settings
 
 | Setting | Notes |
@@ -197,6 +213,7 @@ whole content after confirmation. Shortcuts: **F2** rename, **Delete** delete, *
 | Show hidden files | Shows names starting with `.`. |
 | Close button | *Keep running in the system tray*: closing the window hides it while transfers continue. Asked the first time you close the window. |
 | Links (Windows) | Registers Transfera for `sftp://`, `scp://`, `ftp://`, `ftps://` links. |
+| Updates | Installed version, automatic check on/off, *Check now*. |
 | Portable copy | Only in portable mode: data folder location and master password (set, unlock, change). |
 | Theme (sidebar ◐) | Follow system → Light → Dark. |
 | Language (sidebar IT/EN) | Applied immediately. |

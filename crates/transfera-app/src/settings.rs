@@ -36,6 +36,10 @@ pub struct Settings {
     pub transfers_height: f32,
     /// The transfer panel is collapsed to its tab bar.
     pub transfers_collapsed: bool,
+    /// Look for a new release on GitHub at startup and once a day.
+    pub check_updates: bool,
+    /// A release the user chose to skip (`0.5.0`); not offered again.
+    pub skipped_version: String,
 }
 
 impl Default for Settings {
@@ -54,6 +58,8 @@ impl Default for Settings {
             history: Vec::new(),
             transfers_height: 240.0,
             transfers_collapsed: false,
+            check_updates: true,
+            skipped_version: String::new(),
         }
     }
 }

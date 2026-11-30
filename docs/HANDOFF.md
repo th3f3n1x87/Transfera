@@ -243,6 +243,21 @@ Portable-mode facts: `config::location()` → `Env` (`TRANSFERA_CONFIG_DIR`) > `
 instead of `keyring`. A password saved while the vault is locked is kept in memory
 (`pending_secret`) and written once the user creates/unlocks the vault.
 
+## 9d. Update check (unreleased, 2026-11-30)
+
+- `crates/transfera-app/src/updater.rs`: `latest()` reads
+  `api.github.com/repos/th3f3n1x87/Transfera/releases/latest` anonymously (the repo is public
+  since 2026-11-30), `download()` streams the asset and checks it against `SHA256SUMS`,
+  `apply()` runs `…-setup.exe /P /R /NS` (passive, restart, no new shortcuts; the NSIS template
+  kills the running app in passive/silent mode) or, for portable copies, renames
+  `transfera.exe` → `transfera.exe.old`, writes the new exe and starts it with
+  `--after-update <pid>` (it waits for the old process, then deletes `.old`).
+- Debug builds and non-Windows targets are `InstallKind::Manual` (link to the release page).
+- Verified: live test against v0.4.0 (`cargo test -p transfera-app -- --ignored live_release`):
+  download, SHA-256 check, tampered file rejected, exe extracted. A v0.3.9 build found v0.4.0,
+  showed the sidebar badge and the dialog. **Not yet verified end to end**: the restart after
+  *Update now* (installer and portable) — try it by hand with the next release.
+
 ## 10. Contacts / ownership
 
 - Owner: `th3f3n1x87` (GitHub).
