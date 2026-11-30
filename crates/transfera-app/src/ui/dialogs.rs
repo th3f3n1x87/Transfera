@@ -57,6 +57,18 @@ pub enum Dialog {
     CloseChoice,
     /// Master password of the portable password vault.
     Vault(VaultDialog),
+    /// A newer release is available.
+    Update(UpdateDialog),
+}
+
+pub struct UpdateDialog {
+    pub release: crate::updater::Release,
+    pub kind: crate::updater::InstallKind,
+    /// Set while the update downloads.
+    pub progress: Option<std::sync::Arc<crate::updater::Progress>>,
+    pub error: Option<String>,
+    /// Transfers are running: they will stop and resume after the restart.
+    pub busy: bool,
 }
 
 /// Result of interacting with a dialog this frame.
@@ -109,6 +121,14 @@ pub enum DialogOutcome {
         current: String,
         new: String,
     },
+    /// Settings: look for a new release now.
+    CheckUpdates,
+    /// Download and apply the update.
+    InstallUpdate,
+    /// Open a web page (release notes / downloads).
+    OpenPage(String),
+    /// Never offer this version again.
+    SkipUpdate(String),
 }
 
 /// What the master-password dialog is for.
@@ -254,6 +274,7 @@ pub fn show(ctx: &egui::Context, p: &Palette, dialog: &mut Dialog) -> DialogOutc
         Dialog::Export { .. } => "export",
         Dialog::CloseChoice => "close",
         Dialog::Vault(_) => "vault",
+        Dialog::Update(_) => "update",
     };
     // Modals never exceed the window: narrower on small screens, scrollable when too tall.
     let screen = ctx.content_rect();
@@ -267,7 +288,7 @@ pub fn show(ctx: &egui::Context, p: &Palette, dialog: &mut Dialog) -> DialogOutc
         }));
     let resp = modal.show(ctx, |ui| {
         let wanted: f32 = match dialog {
-            Dialog::SiteEditor(_) => 540.0,
+            Dialog::SiteEditor(_) | Dialog::Update(_) => 540.0,
             Dialog::HostKey { .. } | Dialog::HostKeyMismatch { .. } => 500.0,
             Dialog::Settings(_) => 520.0,
             Dialog::Export { .. } | Dialog::CloseChoice | Dialog::Vault(_) => 440.0,
@@ -400,6 +421,7 @@ pub fn show(ctx: &egui::Context, p: &Palette, dialog: &mut Dialog) -> DialogOutc
                     }
                     Dialog::Settings(s) => settings(ui, p, s),
                     Dialog::Vault(v) => vault(ui, p, v),
+                    Dialog::Update(u) => update(ui, p, u),
                     Dialog::GroupName { original, name } => {
                         let title = if original.is_some() {
                             t!("dialog.rename_group")
@@ -1017,6 +1039,30 @@ fn settings(ui: &mut Ui, p: &Palette, s: &mut Settings) -> DialogOutcome {
         }
     });
 
+    ui.add_space(12.0);
+    theme::section_label(ui, p, &t!("settings.section_updates"));
+    ui.add_space(4.0);
+    grid(ui, "settings-updates", &mut |ui| {
+        field_label(ui, p, &t!("settings.version"));
+        ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).size(12.5));
+        ui.end_row();
+
+        field_label(ui, p, &t!("settings.check_updates"));
+        ui.vertical(|ui| {
+            ui.checkbox(&mut s.check_updates, t!("settings.check_updates_hint"));
+            if theme::secondary_button(
+                ui,
+                p,
+                format!("{}  {}", icons::ARROWS_CLOCKWISE, t!("settings.check_now")),
+            )
+            .clicked()
+            {
+                out = DialogOutcome::CheckUpdates;
+            }
+        });
+        ui.end_row();
+    });
+
     if transfera_core::secrets::store() == transfera_core::secrets::Store::Vault {
         use transfera_core::secrets::VaultState;
         ui.add_space(12.0);
@@ -1056,6 +1102,174 @@ fn settings(ui: &mut Ui, p: &Palette, s: &mut Settings) -> DialogOutcome {
     } else {
         out
     }
+}
+
+/// Release notes are Markdown: show them as plain text without the markup noise.
+fn plain_notes(md: &str) -> String {
+    // Paragraphs and list items are hard-wrapped in the changelog: join their lines again.
+    let mut blocks: Vec<String> = Vec::new();
+    let mut joinable = false;
+    for line in md.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            joinable = false;
+            continue;
+        }
+        let heading = t.starts_with('#');
+        let text = t.trim_start_matches('#').trim_start();
+        let text = match text.strip_prefix("- ").or_else(|| text.strip_prefix("* ")) {
+            Some(item) => format!("\u{2022}  {item}"),
+            None if joinable && !heading => {
+                let last = blocks.last_mut().expect("joinable implies a block");
+                last.push(' ');
+                last.push_str(text);
+                continue;
+            }
+            None => text.to_owned(),
+        };
+        if heading && !blocks.is_empty() {
+            blocks.push(String::new());
+        }
+        blocks.push(text);
+        joinable = !heading;
+    }
+    blocks.join("\n").replace("**", "").replace('`', "")
+}
+
+fn update(ui: &mut Ui, p: &Palette, u: &mut UpdateDialog) -> DialogOutcome {
+    use crate::updater::{InstallKind, Version};
+    header(
+        ui,
+        p,
+        icons::ARROW_CIRCLE_UP,
+        p.success,
+        &t!("update.title"),
+        // The arrow comes from the icon font: Inter has no U+2192.
+        &format!(
+            "Transfera v{}  {}  v{}",
+            Version::current(),
+            icons::ARROW_RIGHT,
+            u.release.version
+        ),
+    );
+    field_label(ui, p, &t!("update.whats_new"));
+    egui::Frame::new()
+        .fill(p.surface_alt)
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("update-notes")
+                .max_height(220.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    let notes = plain_notes(&u.release.notes);
+                    let text = if notes.is_empty() {
+                        t!("update.no_notes").to_string()
+                    } else {
+                        notes
+                    };
+                    ui.add(egui::Label::new(RichText::new(text).size(12.5)).wrap());
+                });
+        });
+
+    let installing = u.progress.is_some();
+    if let Some(progress) = &u.progress {
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new(t!(
+                "update.downloading",
+                pct = (progress.fraction() * 100.0).round() as u32
+            ))
+            .size(12.0)
+            .color(p.text_muted),
+        );
+        ui.add_space(4.0);
+        let w = ui.available_width();
+        theme::progress_bar(ui, p, progress.fraction(), w, p.accent);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    } else if u.busy && u.kind != InstallKind::Manual {
+        ui.add_space(10.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!("{}  {}", icons::INFO, t!("update.busy")))
+                    .size(12.0)
+                    .color(p.warning),
+            )
+            .wrap(),
+        );
+    }
+    if let Some(e) = &u.error {
+        ui.add_space(10.0);
+        ui.add(
+            egui::Label::new(RichText::new(format!("{}  {e}", icons::WARNING)).color(p.danger))
+                .wrap(),
+        );
+    }
+    if u.kind == InstallKind::Manual && !installing {
+        ui.add_space(8.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(t!("update.manual_hint"))
+                    .size(11.5)
+                    .color(p.text_faint),
+            )
+            .wrap(),
+        );
+    }
+
+    ui.add_space(18.0);
+    let mut out = DialogOutcome::None;
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), 36.0),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            let primary = match u.kind {
+                InstallKind::Manual => {
+                    format!("{}  {}", icons::DOWNLOAD_SIMPLE, t!("update.download"))
+                }
+                _ => format!("{}  {}", icons::ARROW_CIRCLE_UP, t!("update.install")),
+            };
+            if theme::primary_button(ui, p, primary, !installing).clicked() && !installing {
+                out = match u.kind {
+                    InstallKind::Manual => DialogOutcome::OpenPage(u.release.page.clone()),
+                    _ => DialogOutcome::InstallUpdate,
+                };
+            }
+            if !installing {
+                if theme::secondary_button(ui, p, t!("update.later")).clicked()
+                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
+                    out = DialogOutcome::Close;
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if ui
+                        .link(
+                            RichText::new(t!("update.skip"))
+                                .size(12.0)
+                                .color(p.text_muted),
+                        )
+                        .clicked()
+                    {
+                        out = DialogOutcome::SkipUpdate(u.release.version.to_string());
+                    }
+                    ui.add_space(8.0);
+                    if ui
+                        .link(
+                            RichText::new(t!("update.notes_page"))
+                                .size(12.0)
+                                .color(p.text_muted),
+                        )
+                        .clicked()
+                    {
+                        out = DialogOutcome::OpenPage(u.release.page.clone());
+                    }
+                });
+            }
+        },
+    );
+    out
 }
 
 fn password_field(ui: &mut Ui, value: &mut String, show: bool) -> egui::Response {
@@ -1219,4 +1433,18 @@ pub fn policy_label(p: OverwritePolicy) -> String {
         OverwritePolicy::IfDifferentSize => t!("policy.size"),
     }
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_notes;
+
+    #[test]
+    fn release_notes_are_unwrapped() {
+        let md = "### Added\n\n- **Portable mode**: the zip ships a\n  `portable.txt` marker.\n- Vault\n\n### Fixed\n\n- Dialogs\n  were clipped.";
+        assert_eq!(
+            plain_notes(md),
+            "Added\n\u{2022}  Portable mode: the zip ships a portable.txt marker.\n\u{2022}  Vault\n\nFixed\n\u{2022}  Dialogs were clipped."
+        );
+    }
 }

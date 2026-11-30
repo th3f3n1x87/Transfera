@@ -16,6 +16,7 @@ mod settings;
 mod theme;
 mod tray;
 mod ui;
+mod updater;
 
 use transfera_core::config::Location;
 
@@ -37,7 +38,11 @@ fn main() -> eframe::Result {
         );
     }
 
-    let launch = protocols::Launch::from_args(std::env::args().skip(1));
+    // A portable copy that just replaced itself waits for the old process first.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    updater::finish_update(&args);
+
+    let launch = protocols::Launch::from_args(args);
     let request = match &launch.url {
         Some(url) => instance::Request::Open(url.clone()),
         None => instance::Request::Show,

@@ -55,6 +55,13 @@ pub enum AppEvent {
         error: Option<Error>,
     },
     Transfer(TransferEvent),
+    /// Result of an update check (`manual` = asked from Settings).
+    UpdateChecked {
+        result: Result<crate::updater::Release, String>,
+        manual: bool,
+    },
+    /// The update file was downloaded and verified (or failed).
+    UpdateDownloaded(Result<std::path::PathBuf, String>),
 }
 
 pub struct Bridge {

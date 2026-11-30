@@ -12,7 +12,6 @@ authors = ["th3f3n1x87"]
 
 [workspace.dependencies]
 transfera-core = { path = "crates/transfera-core" }
-anyhow = "1"
 async-trait = "0.1"
 bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }

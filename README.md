@@ -107,6 +107,13 @@ Keyboard shortcuts (in the focused pane): **F5**/**Ctrl+R** refresh · **Enter**
 
 See the full [User Guide](docs/USER_GUIDE.md).
 
+## Updates
+
+Transfera checks the [GitHub releases](https://github.com/th3f3n1x87/transfera/releases) at
+startup and once a day (it can be turned off in *Settings → Updates*). On Windows an update is
+downloaded, verified against `SHA256SUMS` and installed with one click, for both the installer
+and the portable copy; on macOS and Linux Transfera links to the release page.
+
 ## Where is my data?
 
 | What | Where |

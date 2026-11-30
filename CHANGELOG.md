@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Update check and one-click updates**: Transfera looks for a new release on GitHub a few
+  seconds after startup and then once a day, shows *Update to vX.Y.Z* in the sidebar and a
+  dialog with the release notes (*Update now*, *Later*, *Skip this version*). On Windows the
+  update is downloaded, verified against the release's `SHA256SUMS` and applied: the installed
+  copy runs the new installer in passive mode and restarts, the portable copy swaps
+  `transfera.exe` next to its `data` folder and restarts. On macOS and Linux *Download* opens
+  the release page. *Settings → Updates* shows the version, turns the automatic check off and
+  checks on demand. The check sends no personal data (only a `Transfera/<version>` user agent).
+
 ### Changed
 
 - **License**: Transfera is now licensed under the **GNU General Public License v3.0 or later**
