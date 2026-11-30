@@ -9,7 +9,7 @@ SFTP · SCP · FTP · FTPS · WebDAV · S3-compatible storage
 [![CI](https://github.com/th3f3n1x87/transfera/actions/workflows/ci.yml/badge.svg)](https://github.com/th3f3n1x87/transfera/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/th3f3n1x87/transfera?sort=semver)](https://github.com/th3f3n1x87/transfera/releases)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-6E8BFF)
-![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-9B6BFF)
+![License](https://img.shields.io/badge/license-GPL--3.0--or--later-9B6BFF)
 
 ![Transfera — dark theme](docs/screenshots/dark.png)
 
@@ -146,6 +146,12 @@ Security issues: please follow [SECURITY.md](SECURITY.md).
 
 ## License
 
-Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option.
+Transfera is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE) as published by the Free Software Foundation, either
+version 3 of the License, or (at your option) any later version. It is distributed in the hope
+that it will be useful, but WITHOUT ANY WARRANTY; see the license for details.
+
+Releases up to and including v0.4.0 were published under MIT OR Apache-2.0; from v0.5.0 on
+the project is licensed under GPL-3.0-or-later.
 The bundled [Inter](https://rsms.me/inter/) font is licensed under the
 [SIL Open Font License 1.1](assets/fonts/Inter-LICENSE.txt); Phosphor icons are MIT-licensed.

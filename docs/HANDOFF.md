@@ -10,7 +10,7 @@ egui interface. It speaks **SFTP, SCP, FTP, FTPS, WebDAV and S3** through a sing
 abstraction and focuses on a modern, polished UI (explicit product goal: *not* FileZilla-like).
 
 - Repository: <https://github.com/th3f3n1x87/transfera> (private at the time of writing)
-- License: MIT OR Apache-2.0
+- License: GPL-3.0-or-later (MIT OR Apache-2.0 up to v0.4.0)
 - UI languages: English, Italian · Docs: English
 
 ## 2. Status by feature
