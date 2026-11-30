@@ -76,7 +76,7 @@ jobs:
         run: |
           name="transfera-${TAG}-${{ matrix.target }}"
           mkdir -p "dist/$name"
-          cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
+          cp README.md CHANGELOG.md LICENSE "dist/$name/"
           bin="target/${{ matrix.target }}/release/transfera"
           case "${{ matrix.target }}" in
             *windows*)

@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **License**: Transfera is now licensed under the **GNU General Public License v3.0 or later**
+  (`LICENSE`). Releases up to and including v0.4.0 remain available under MIT OR Apache-2.0.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

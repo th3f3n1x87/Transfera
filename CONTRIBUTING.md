@@ -70,3 +70,8 @@ TRANSFERA_TEST_S3=ACCESS:SECRET@s3.example.com:443/my-bucket \
 3. Run the conformance suite against it (embedded server if one exists in Rust, otherwise an
    env-gated test like SFTP/S3).
 4. Expose protocol-specific fields in the site editor (`ui/dialogs.rs`).
+
+## License of contributions
+
+Transfera is licensed under the GNU General Public License v3.0 or later. By submitting a
+contribution you agree that it is licensed under the same terms.
