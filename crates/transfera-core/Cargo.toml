@@ -30,7 +30,7 @@ tracing.workspace = true
 uuid.workspace = true
 keyring = "4"
 suppaftp = { version = "12", optional = true, default-features = false, features = ["tokio-rustls-aws-lc-rs", "deprecated"] }
-russh = { version = "0.64", optional = true }
+russh = { version = "0.65", optional = true }
 russh-sftp = { version = "3", optional = true }
 reqwest = { version = "0.13", optional = true, default-features = false, features = ["rustls", "stream", "http2"] }
 quick-xml = { version = "0.42", optional = true }
